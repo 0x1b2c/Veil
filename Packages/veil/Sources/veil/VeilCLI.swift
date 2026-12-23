@@ -7,7 +7,7 @@ private let veilAppBundleIdentifier = "org.1b2c.Veil"
 @main
 struct VeilCLI {
     static func main() {
-        if CommandLine.arguments.dropFirst().contains("--version") {
+        if VeilCommandLine.requestsVersion(CommandLine.arguments) {
             let variant = bundledVariantSuffix()
             print("Veil \(BuildVersion.displayVersion)\(variant)")
             exit(0)

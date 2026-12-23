@@ -261,11 +261,17 @@ public enum WorkspaceRegistry {
     public static func serverState(
         probe: ProbeResult, commandLine: String?, addr: String
     ) -> ServerState {
-        if probe == .answered { return .alive }
+        // Verify process identity even when the socket answers, so a dead
+        // workspace whose port was later taken by another nvim is treated as
+        // dead instead of sending files to the wrong server.
         guard let commandLine, isServerCommand(commandLine, listeningOn: addr) else {
             return .dead
         }
-        return probe == .timedOut ? .busy : .unreachable
+        switch probe {
+        case .answered: return .alive
+        case .timedOut: return .busy
+        case .failed: return .unreachable
+        }
     }
 
     /// What a run does about the server registered for its project.
@@ -340,20 +346,65 @@ public enum WorkspaceRegistry {
     /// Whether `commandLine` is an nvim listening on exactly `addr`. argv[0]
     /// shows as a full path (`/opt/homebrew/bin/nvim`) even though the
     /// server is spawned as bare `nvim`, so only its last component counts.
-    private static func isServerCommand(_ commandLine: String, listeningOn addr: String) -> Bool {
+    public static func isServerCommand(_ commandLine: String, listeningOn addr: String) -> Bool {
         listenAddress(ofServerCommand: commandLine) == addr
     }
 
     /// The `--listen` address of an nvim command line; nil for another
-    /// program or an nvim without one.
+    /// program or an nvim without one. Locates `--listen` as a standalone
+    /// token first so spaces inside the nvim executable path (such as
+    /// `/Applications/My Tools/nvim`) do not break program recognition.
     fileprivate static func listenAddress(ofServerCommand commandLine: String) -> String? {
-        let words = commandLine.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard let program = words.first,
-            URL(fileURLWithPath: program).lastPathComponent == "nvim",
-            let listen = words.firstIndex(of: "--listen"),
-            listen + 1 < words.count
+        let trimmed = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var searchStart = trimmed.startIndex
+        var listenRange: Range<String.Index>?
+        while let range = trimmed.range(of: "--listen", range: searchStart..<trimmed.endIndex) {
+            let beforeOK =
+                range.lowerBound > trimmed.startIndex
+                && trimmed[trimmed.index(before: range.lowerBound)].isWhitespace
+            let afterOK =
+                range.upperBound < trimmed.endIndex
+                && trimmed[range.upperBound].isWhitespace
+            if beforeOK && afterOK {
+                listenRange = range
+                break
+            }
+            searchStart = range.upperBound
+        }
+        guard let listenRange else { return nil }
+        let beforeListen = trimmed[..<listenRange.lowerBound]
+            .trimmingCharacters(in: .whitespaces)
+        let program = executablePrefix(beforeFlagIn: beforeListen)
+        guard !program.isEmpty,
+            !program.contains(" /"), !program.contains("\t/"),
+            program == "nvim"
+                || (program.hasPrefix("/") && program.hasSuffix("/nvim"))
+                || ((program.hasPrefix("./") || program.hasPrefix("../"))
+                    && program.hasSuffix("/nvim"))
         else { return nil }
-        return words[listen + 1]
+        let afterListen = trimmed[listenRange.upperBound...].drop(while: \.isWhitespace)
+        let addr = afterListen.prefix(while: { !$0.isWhitespace })
+        return addr.isEmpty ? nil : String(addr)
+    }
+
+    /// Everything before the first option token (`whitespace + "-" + non-whitespace`),
+    /// which isolates the executable path even when directory names contain spaces.
+    private static func executablePrefix(beforeFlagIn text: String) -> String {
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index].isWhitespace {
+                let next = text.index(after: index)
+                if next < text.endIndex, text[next] == "-" {
+                    let afterDash = text.index(after: next)
+                    if afterDash == text.endIndex || !text[afterDash].isWhitespace {
+                        return text[..<index].trimmingCharacters(in: .whitespaces)
+                    }
+                }
+            }
+            index = text.index(after: index)
+        }
+        return text
     }
 }
 

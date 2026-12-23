@@ -116,12 +116,97 @@ struct WorkspaceServerInterruptTests {
         defer { process.terminate() }
 
         let guarded = WorkspaceServerStartup.InterruptGuard(ending: process) { _ in }
-        guarded.disarm()
+        var committed = false
+        let disarmed = guarded.disarm {
+            committed = true
+        }
 
+        #expect(disarmed)
+        #expect(committed)
+        #expect(!guarded.isInterrupted)
         #expect(process.isRunning)
+    }
+
+    @Test func interruptedGuardRunsExitOnceAndSkipsCommit() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["60"]
+        try process.run()
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        let interrupted = DispatchSemaphore(value: 0)
+        let received = ReceivedSignals()
+
+        let guarded = WorkspaceServerStartup.InterruptGuard(
+            ending: process, signals: [SIGINT, SIGTERM]
+        ) { signal in
+            received.record(signal)
+            // Send a second watched signal while handlers are still suppressed;
+            // it must not invoke this callback a second time.
+            kill(getpid(), SIGTERM)
+            interrupted.signal()
+        }
+        kill(getpid(), SIGINT)
+
+        #expect(interrupted.wait(timeout: .now() + 5) == .success)
+        var committed = false
+        let disarmed = guarded.disarm {
+            committed = true
+        }
+        #expect(!disarmed)
+        #expect(!committed)
+        #expect(guarded.isInterrupted)
+        #expect(received.all == [SIGINT])
+        #expect(!process.isRunning)
+    }
+
+    @Test func awaitReadyStopsWhenInterruptedByGuard() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["60"]
+        try process.run()
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        let received = ReceivedSignals()
+        let guarded = WorkspaceServerStartup.InterruptGuard(ending: process, signals: [SIGINT]) {
+            signal in
+            received.record(signal)
+        }
+        defer { guarded.disarm() }
+
+        var sent = false
+        let ready = WorkspaceServerStartup.awaitReady(
+            process, timeout: 5, interval: 0.05, interruptGuard: guarded
+        ) {
+            if !sent {
+                sent = true
+                kill(getpid(), SIGINT)
+            }
+            return false
+        }
+
+        #expect(!ready)
+        #expect(guarded.isInterrupted)
+        #expect(received.all == [SIGINT])
+        #expect(!process.isRunning)
     }
 }
 
 private final class ReceivedSignal: @unchecked Sendable {
     var value: Int32?
+}
+
+private final class ReceivedSignals: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Int32] = []
+
+    func record(_ signal: Int32) {
+        lock.lock()
+        values.append(signal)
+        lock.unlock()
+    }
+
+    var all: [Int32] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
 }

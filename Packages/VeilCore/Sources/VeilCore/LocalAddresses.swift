@@ -17,6 +17,36 @@ public enum LocalAddresses {
         return !wanted.isEmpty && !wanted.isDisjoint(with: interfaceAddresses())
     }
 
+    /// Whether another process is already bound to `host:port` (or a wildcard
+    /// covering it) for TCP. Only `EADDRINUSE` counts as in use, so an
+    /// unavailable or unresolvable host is not mistaken for every port being
+    /// occupied.
+    public static func isTCPPortInUse(host: String, port: Int) -> Bool {
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_STREAM
+        var results: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, "\(port)", &hints, &results) == 0, let results else {
+            return false
+        }
+        defer { freeaddrinfo(results) }
+        var candidate: UnsafeMutablePointer<addrinfo>? = results
+        while let info = candidate {
+            let fd = socket(
+                info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+            if fd >= 0 {
+                defer { close(fd) }
+                if bind(fd, info.pointee.ai_addr, info.pointee.ai_addrlen) != 0,
+                    errno == EADDRINUSE
+                {
+                    return true
+                }
+            }
+            candidate = info.pointee.ai_next
+        }
+        return false
+    }
+
     private static func resolved(_ host: String) -> Set<String> {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_STREAM

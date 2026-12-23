@@ -18,4 +18,40 @@ struct LocalAddressesTests {
     @Test func aNameThatDoesNotResolveIsNot() {
         #expect(!LocalAddresses.isOnThisMachine("no-such-host.invalid"))
     }
+
+    @Test func detectsOccupiedAndFreeLocalTCPPorts() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = 0
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        try #require(bound == 0)
+        try #require(listen(fd, 1) == 0)
+
+        var assigned = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let gotName = withUnsafeMutablePointer(to: &assigned) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &length)
+            }
+        }
+        try #require(gotName == 0)
+        let port = Int(UInt16(bigEndian: assigned.sin_port))
+
+        #expect(LocalAddresses.isTCPPortInUse(host: "127.0.0.1", port: port))
+        close(fd)
+        #expect(!LocalAddresses.isTCPPortInUse(host: "127.0.0.1", port: port))
+    }
+
+    @Test func nonLocalOrUnresolvableHostIsNotReportedAsPortInUse() {
+        #expect(!LocalAddresses.isTCPPortInUse(host: "192.0.2.1", port: 6800))
+        #expect(!LocalAddresses.isTCPPortInUse(host: "no-such-host.invalid", port: 6800))
+    }
 }

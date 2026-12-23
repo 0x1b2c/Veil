@@ -225,4 +225,26 @@ struct VeilCommandLineTests {
         #expect(result.listWorkspaces)
         #expect(result.nvimArgs.isEmpty)
     }
+
+    @Test func doubleDashPassesRemainingArgumentsThrough() {
+        let result = VeilCommandLine.parse([
+            "/path/to/veil", "--veil-renderer", "coretext", "--",
+            "--veil-local", "--veil-workspaces", "-NSDocumentRevisionsDebugMode", "--version",
+        ])
+        #expect(result.renderer == .coretext)
+        #expect(!result.forceLocal)
+        #expect(!result.listWorkspaces)
+        #expect(
+            result.nvimArgs == [
+                "--", "--veil-local", "--veil-workspaces",
+                "-NSDocumentRevisionsDebugMode", "--version",
+            ])
+    }
+
+    @Test func versionFlagRespectedOnlyBeforeDoubleDash() {
+        #expect(VeilCommandLine.requestsVersion(["/path/to/veil", "--version"]))
+        #expect(VeilCommandLine.requestsVersion(["/path/to/veil", "a.txt", "--version"]))
+        #expect(!VeilCommandLine.requestsVersion(["/path/to/veil", "--", "--version"]))
+        #expect(!VeilCommandLine.requestsVersion(["/path/to/veil", "a.txt"]))
+    }
 }

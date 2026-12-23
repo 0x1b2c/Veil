@@ -40,10 +40,20 @@ public enum VeilCommandLine {
         }
     }
 
+    /// Whether `--version` appears before any `--` end-of-options marker.
+    public static func requestsVersion(_ rawArgs: [String]) -> Bool {
+        rawArgs.dropFirst().prefix { $0 != "--" }.contains("--version")
+    }
+
     public static func parse(_ rawArgs: [String]) -> ParsedArguments {
         var result = ParsedArguments()
         var remaining = rawArgs.dropFirst()
         while let arg = remaining.popFirst() {
+            if arg == "--" {
+                result.nvimArgs.append("--")
+                result.nvimArgs.append(contentsOf: remaining)
+                break
+            }
             if arg.hasPrefix("-NS") || arg.hasPrefix("-Apple") {
                 // Cocoa launch flags often carry a value (e.g.
                 // `-NSDocumentRevisionsDebugMode YES`). Only swallow the

@@ -279,14 +279,14 @@ struct WorkspaceServerStateTests {
     }
 
     @Test func missingProcessIsDead() {
-        for probe in [WorkspaceRegistry.ProbeResult.timedOut, .failed] {
+        for probe in [WorkspaceRegistry.ProbeResult.answered, .timedOut, .failed] {
             let state = WorkspaceRegistry.serverState(probe: probe, commandLine: nil, addr: addr)
             #expect(state == .dead)
         }
     }
 
     @Test func reusedPidIsDead() {
-        for probe in [WorkspaceRegistry.ProbeResult.timedOut, .failed] {
+        for probe in [WorkspaceRegistry.ProbeResult.answered, .timedOut, .failed] {
             let state = WorkspaceRegistry.serverState(
                 probe: probe, commandLine: "/usr/bin/ssh-agent -l\n", addr: addr)
             #expect(state == .dead)
@@ -295,17 +295,38 @@ struct WorkspaceServerStateTests {
 
     @Test func serverOnAnotherAddressIsDead() {
         // A port that merely shares a prefix with ours is a different server.
-        let state = WorkspaceRegistry.serverState(
-            probe: .failed,
-            commandLine: "/opt/homebrew/bin/nvim --headless --listen 127.0.0.1:69910\n",
-            addr: addr)
-        #expect(state == .dead)
+        for probe in [WorkspaceRegistry.ProbeResult.answered, .timedOut, .failed] {
+            let state = WorkspaceRegistry.serverState(
+                probe: probe,
+                commandLine: "/opt/homebrew/bin/nvim --headless --listen 127.0.0.1:69910\n",
+                addr: addr)
+            #expect(state == .dead)
+        }
     }
 
     @Test func otherProgramListeningOnOurAddressIsDead() {
-        let state = WorkspaceRegistry.serverState(
-            probe: .timedOut, commandLine: "/usr/bin/nc --listen \(addr)", addr: addr)
-        #expect(state == .dead)
+        for probe in [WorkspaceRegistry.ProbeResult.answered, .timedOut, .failed] {
+            let state = WorkspaceRegistry.serverState(
+                probe: probe, commandLine: "/usr/bin/nc --listen \(addr)", addr: addr)
+            #expect(state == .dead)
+        }
+    }
+
+    @Test func nvimBinaryPathContainingSpacesIsRecognized() {
+        let spacedCommand = "/Applications/My Tools/nvim --headless --listen \(addr)\n"
+        #expect(
+            WorkspaceRegistry.serverState(
+                probe: .answered, commandLine: spacedCommand, addr: addr) == .alive)
+        let adopted = WorkspaceRegistry.Entry(port: 6991, pid: 42)
+            .adoptingListenHost(fromCommandLine: spacedCommand)
+        #expect(adopted.host == "127.0.0.1")
+    }
+
+    @Test func anotherProgramPassingNvimPathAsArgumentIsDead() {
+        let command = "/bin/cat /opt/homebrew/bin/nvim --listen \(addr)\n"
+        #expect(
+            WorkspaceRegistry.serverState(probe: .answered, commandLine: command, addr: addr)
+                == .dead)
     }
 }
 

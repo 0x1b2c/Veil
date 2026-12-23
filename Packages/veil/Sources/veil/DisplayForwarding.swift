@@ -232,9 +232,11 @@ enum DisplayForwarding {
             return nil
         }
         let server = WorkspaceRegistry.Entry(host: host, port: picked, pid: spawned.pid)
-        table[root] = server
-        saveRegistry(table)
-        spawned.interruptGuard.disarm()
+        let committed = spawned.interruptGuard.disarm {
+            table[root] = server
+            saveRegistry(table)
+        }
+        guard committed else { return nil }
         return (server, host, "\(host):\(picked)")
     }
 
@@ -255,15 +257,19 @@ enum DisplayForwarding {
 
     /// Classifies a registry entry by its pid's command line as well as
     /// the socket, so a server that is merely blocked is never mistaken for
-    /// a dead one (see `WorkspaceRegistry.serverState`).
+    /// a dead one, and a dead entry whose port was later taken by another
+    /// nvim is never mistaken for alive (see `WorkspaceRegistry.serverState`).
     private static func serverState(
         of entry: WorkspaceRegistry.Entry, addr: String
     ) -> WorkspaceRegistry.ServerState {
+        let cmd = commandLine(ofPid: entry.pid)
+        guard let cmd, WorkspaceRegistry.isServerCommand(cmd, listeningOn: addr) else {
+            return .dead
+        }
         let result = WorkspaceRegistry.ProbeResult(
             addr: addr, isOnThisMachine: LocalAddresses.isOnThisMachine,
             rpcProbe: { probe(addr) })
-        return WorkspaceRegistry.serverState(
-            probe: result, commandLine: commandLine(ofPid: entry.pid), addr: addr)
+        return WorkspaceRegistry.serverState(probe: result, commandLine: cmd, addr: addr)
     }
 
     /// nil when no such process exists. A non-positive pid is never looked
@@ -283,19 +289,21 @@ enum DisplayForwarding {
         for _ in 0..<20 {
             let port = Int.random(in: portRange)
             if registered.contains(port) { continue }
+            if LocalAddresses.isTCPPortInUse(host: host, port: port) { continue }
             if probe("\(host):\(port)") == .answered { continue }
             return port
         }
         return nil
     }
 
-    /// Spawns the headless server fully detached from this terminal
-    /// session: nohup makes it immune to SIGHUP, stdio is redirected, and
-    /// once the CLI exits the server is an orphan outside the shell's job
-    /// table, so closing the pane cannot reach it.
-    /// The server's pid, and the guard that ends it if `veil` is
+    /// Spawns the headless server detached from this terminal session:
+    /// Foundation's `Process` puts it in its own process group, stdio is
+    /// redirected, and once the CLI exits the server sits outside the
+    /// shell's job table, so closing the pane cannot reach it (`nohup`
+    /// remains in place for environments that still deliver SIGHUP).
+    /// Returns the server's pid and the guard that ends it if `veil` is
     /// interrupted before it is registered; the caller disarms the guard
-    /// once the registry records the server.
+    /// through `disarm(after:)` while writing the registry.
     private static func spawnServer(
         root: String, name: String, addr: String
     ) -> (pid: Int32, interruptGuard: WorkspaceServerStartup.InterruptGuard)? {
@@ -322,15 +330,18 @@ enum DisplayForwarding {
 
         let interruptGuard = WorkspaceServerStartup.InterruptGuard(ending: process) { signal in
             fputs("veil: interrupted; stopped the workspace server that was starting\n", stderr)
+            fflush(stderr)
             exit(128 + signal)
         }
         let ready = WorkspaceServerStartup.awaitReady(
-            process, timeout: 10, interval: 0.2, answers: { probe(addr) == .answered })
+            process, timeout: 10, interval: 0.2, interruptGuard: interruptGuard,
+            answers: { probe(addr) == .answered })
         guard ready else {
-            interruptGuard.disarm()
-            fputs(
-                "veil: server for '\(name)' did not become ready on \(addr) "
-                    + "and was stopped (see \(log.path))\n", stderr)
+            if !interruptGuard.isInterrupted {
+                fputs(
+                    "veil: server for '\(name)' did not become ready on \(addr) "
+                        + "and was stopped (see \(log.path))\n", stderr)
+            }
             return nil
         }
         return (process.processIdentifier, interruptGuard)
@@ -370,12 +381,9 @@ enum DisplayForwarding {
     // MARK: - Registry persistence
 
     private static var stateDir: URL {
-        let base =
-            ProcessInfo.processInfo.environment["XDG_STATE_HOME"]
-            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/state")
-        return base.appendingPathComponent("veil")
+        WorkspaceRegistryFile.stateDirectory(
+            environment: ProcessInfo.processInfo.environment,
+            home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     private static var registryFile: WorkspaceRegistryFile { .init(directory: stateDir) }
@@ -408,16 +416,20 @@ enum DisplayForwarding {
     private static func appendHandle(for log: URL) -> FileHandle? {
         do {
             try FileManager.default.createDirectory(
-                at: logsDir, withIntermediateDirectories: true)
+                at: stateDir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            _ = chmod(stateDir.path, 0o700)
+            try FileManager.default.createDirectory(
+                at: logsDir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            _ = chmod(logsDir.path, 0o700)
         } catch {
             return nil
         }
-        if !FileManager.default.fileExists(atPath: log.path) {
-            FileManager.default.createFile(atPath: log.path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: log.path) else { return nil }
-        _ = try? handle.seekToEnd()
-        return handle
+        let fd = open(log.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        _ = fchmod(fd, 0o600)
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
     // MARK: - Subprocess plumbing

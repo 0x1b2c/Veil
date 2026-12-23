@@ -23,15 +23,39 @@ public struct WorkspaceRegistryFile: Sendable {
         return WorkspaceRegistry.decode(data)
     }
 
+    /// Where veil keeps workspace registry, lock, and log files. Honors
+    /// `XDG_STATE_HOME` only when it is an absolute path, as required by the
+    /// XDG Base Directory Specification.
+    public static func stateDirectory(environment: [String: String], home: URL) -> URL {
+        let base: URL
+        if let xdg = environment["XDG_STATE_HOME"], xdg.hasPrefix("/") {
+            base = URL(fileURLWithPath: xdg)
+        } else {
+            base = home.appendingPathComponent(".local/state")
+        }
+        return base.appendingPathComponent("veil")
+    }
+
     /// Atomic replace (temp file + rename), so a reader that does not
     /// take the lock, such as `veil --veil-workspaces`, never observes a
-    /// half-written registry.
+    /// half-written registry. Files are created owner-only (`0600`) inside
+    /// an owner-only (`0700`) directory.
     public func save(_ table: WorkspaceRegistry.Table) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try ensureDirectory()
         let data = try WorkspaceRegistry.encode(table)
         let tmp = directory.appendingPathComponent("registry.json.\(UUID().uuidString)")
-        try data.write(to: tmp)
-        _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: data)
+            try handle.close()
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: tmp)
+            throw error
+        }
     }
 
     /// Blocks until this caller holds the registry exclusively. The lock
@@ -39,9 +63,10 @@ public struct WorkspaceRegistryFile: Sendable {
     /// callers in the same process, and the system releases it if the
     /// process dies holding it.
     public func lock() throws -> Lock {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let descriptor = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        try ensureDirectory()
+        let descriptor = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        _ = fchmod(descriptor, 0o600)
         while flock(descriptor, LOCK_EX) != 0 {
             guard errno == EINTR else {
                 let code = errno
@@ -50,6 +75,13 @@ public struct WorkspaceRegistryFile: Sendable {
             }
         }
         return Lock(descriptor: descriptor)
+    }
+
+    private func ensureDirectory() throws {
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        _ = chmod(directory.path, 0o700)
     }
 
     public final class Lock {
