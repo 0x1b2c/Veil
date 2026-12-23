@@ -1,5 +1,4 @@
 import AppKit
-import CoreVideo
 import MessagePack
 import VeilCore
 
@@ -85,6 +84,8 @@ class WindowDocument: NSDocument, NvimViewDelegate {
         controller.nvimView.applyConfiguredFont()
         addWindowController(controller)
         if isRemote, let remoteAddress {
+            controller.updateTitle(
+                workspaceName.map { "Veil [\($0)]" } ?? "Veil [remote: \(remoteAddress)]")
             Task { await startRemoteNvim(address: remoteAddress) }
         } else {
             Task { await startNvim() }

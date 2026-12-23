@@ -266,13 +266,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let env = request.env
-        if let env {
-            NvimProcess.updateCachedEnv(from: env)
-        }
         if let address = request.remoteAddress {
-            connectOrActivateRemoteWindow(address: address, workspace: request.workspace)
+            connectOrActivateRemoteWindow(
+                address: address,
+                workspace: request.workspace,
+                renderer: request.renderer.map { NvimView.Renderer($0) })
             setOpenEventReply(reply, ok: true)
             return
+        }
+        // Only local launches carry a full user shell environment. Remote
+        // display forwarding may originate from a minimal launchd environment
+        // and must not overwrite the cached login shell environment.
+        if let env {
+            NvimProcess.updateCachedEnv(from: env)
         }
         // Use forwarded NVIM_APPNAME to select the correct nvim profile,
         // falling back to default if not specified.
@@ -450,12 +456,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Every remote entry, scripted or manual, comes through here, so a
     /// window still showing an earlier failure for this address gives way
     /// to the new attempt instead of piling up beside it.
-    private func openRemoteConnection(to address: String, workspace: String? = nil) {
+    private func openRemoteConnection(
+        to address: String, workspace: String? = nil, renderer: NvimView.Renderer? = nil
+    ) {
         remoteDocuments(for: address).filter(\.remoteConnectionFailed).forEach { $0.close() }
         VeilConfig.current = VeilConfig.load()
         applyConfiguredKeyEquivalents()
         let doc = WindowDocument()
-        doc.preferredRenderer = preferredRenderer
+        doc.preferredRenderer = renderer ?? preferredRenderer
         doc.isRemote = true
         doc.remoteAddress = address
         doc.workspaceName = workspace
@@ -471,12 +479,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// workspace display forwarding always sends the host its server was started
     /// on, as recorded in the registry (the Tailscale IPv4 address or the
     /// configured `workspace_host`), so no normalization is needed.
-    func connectOrActivateRemoteWindow(address: String, workspace: String?) {
+    func connectOrActivateRemoteWindow(
+        address: String, workspace: String?, renderer: NvimView.Renderer? = nil
+    ) {
         let existing = remoteDocuments(for: address).first { !$0.remoteConnectionFailed }
         if let existing {
             existing.showWindows()
         } else {
-            openRemoteConnection(to: address, workspace: workspace)
+            openRemoteConnection(to: address, workspace: workspace, renderer: renderer)
         }
         if launchPolicy.comesToFront {
             NSApp.activate(ignoringOtherApps: true)

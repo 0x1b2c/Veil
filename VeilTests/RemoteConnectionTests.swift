@@ -46,6 +46,45 @@ struct RemoteConnectionTests {
         #expect(!NSApp.isActive)
     }
 
+    @Test func remoteWindowTitleShowsWorkspaceWhileConnectingAndOnFailure() async throws {
+        let appDelegate = try #require(NSApp.delegate as? AppDelegate)
+        appDelegate.connectOrActivateRemoteWindow(address: address, workspace: "ws-title")
+        let doc = try #require(remoteDocuments().first)
+        defer { doc.close() }
+        let controller = try #require(doc.windowControllers.first as? WindowController)
+        #expect(controller.window?.title == "Veil [ws-title]")
+        #expect(controller.customTitleLabel?.stringValue == "Veil [ws-title]")
+
+        try await waitUntil { doc.remoteConnectionFailed }
+        #expect(controller.window?.title == "Veil [ws-title]")
+        #expect(controller.customTitleLabel?.stringValue == "Veil [ws-title]")
+    }
+
+    @Test func remoteConnectHonorsExplicitRendererOverride() async throws {
+        let appDelegate = try #require(NSApp.delegate as? AppDelegate)
+        appDelegate.connectOrActivateRemoteWindow(
+            address: address, workspace: nil, renderer: .coretext)
+        let doc = try #require(remoteDocuments().first)
+        defer { doc.close() }
+        #expect(doc.preferredRenderer == .coretext)
+    }
+
+    @Test func quitWorkspaceClosesFailedRemoteWindow() async throws {
+        let appDelegate = try #require(NSApp.delegate as? AppDelegate)
+        appDelegate.connectOrActivateRemoteWindow(address: address, workspace: "ws-quit")
+        let doc = try #require(remoteDocuments().first)
+        defer {
+            if NSDocumentController.shared.documents.contains(doc) {
+                doc.close()
+            }
+        }
+        try await waitUntil { doc.remoteConnectionFailed }
+
+        let controller = try #require(doc.windowControllers.first as? WindowController)
+        controller.nvimView.quitWorkspace(nil)
+        try await waitUntil { !NSDocumentController.shared.documents.contains(doc) }
+    }
+
     private func remoteDocuments() -> [WindowDocument] {
         NSDocumentController.shared.documents
             .compactMap { $0 as? WindowDocument }
