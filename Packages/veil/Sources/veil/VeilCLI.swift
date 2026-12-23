@@ -94,7 +94,7 @@ struct VeilCLI {
             withBundleIdentifier: veilAppBundleIdentifier
         )
         .first { app in
-            guard !app.isTerminated else { return false }
+            guard !app.isTerminated, app.activationPolicy == .regular else { return false }
             guard let bundleURL = app.bundleURL?.standardizedFileURL else { return false }
             return bundleURL.path == targetPath
         }

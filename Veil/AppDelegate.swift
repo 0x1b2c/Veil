@@ -41,7 +41,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // paths, but nvim handles those gracefully as [New File] buffers.
         let bundleId = Bundle.main.bundleIdentifier!
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
-            .filter { $0 != .current }
+            .filter { $0 != .current && $0.activationPolicy == .regular }
         if launchPolicy.forwardsToRunningInstance, let existing = others.first {
             forwardToExistingInstance(existing)
         }
@@ -289,7 +289,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSDocumentController.shared.addDocument(doc)
         doc.makeWindowControllers()
         doc.showWindows()
-        NSApp.activate(ignoringOtherApps: true)
+        if launchPolicy.comesToFront {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         setOpenEventReply(reply, ok: true)
     }
 
@@ -476,7 +478,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             openRemoteConnection(to: address, workspace: workspace)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if launchPolicy.comesToFront {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     private func remoteDocuments(for address: String) -> [WindowDocument] {

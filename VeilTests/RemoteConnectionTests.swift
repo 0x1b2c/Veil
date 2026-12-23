@@ -38,6 +38,14 @@ struct RemoteConnectionTests {
         #expect(current == [first])
     }
 
+    @Test func connectingInTheTestHostDoesNotActivateTheApp() async throws {
+        let appDelegate = try #require(NSApp.delegate as? AppDelegate)
+        appDelegate.connectOrActivateRemoteWindow(address: address, workspace: nil)
+        let current = remoteDocuments()
+        defer { current.forEach { $0.close() } }
+        #expect(!NSApp.isActive)
+    }
+
     private func remoteDocuments() -> [WindowDocument] {
         NSDocumentController.shared.documents
             .compactMap { $0 as? WindowDocument }
