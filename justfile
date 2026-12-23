@@ -72,7 +72,7 @@ test:
         echo "  (full log: $out)"
         exit "$status"
     elif [ "$passed" -eq 0 ]; then
-        echo "WARN: no tests ran — xcodebuild output format may have changed"
+        echo "WARN: no tests ran: xcodebuild output format may have changed"
         echo "  (full log: $out)"
         exit 1
     else
@@ -81,6 +81,7 @@ test:
 
 # Run the tests with xcodebuild's own output and no summary.
 test-verbose:
+    nvim --clean -l Tests/wezterm/veil-wezterm-test.lua
     swift test --package-path Packages/VeilCore
     {{ xcodebuild }} -derivedDataPath "{{ derived }}" -only-testing:VeilTests {{ no_signing }} test -quiet
 
@@ -106,10 +107,15 @@ install: build
 
 # Build, sign and install the polite variant, which strips LSHandlerRank.
 install-polite: build
-    Tools/make-bundle-polite.sh "{{ app }}"
-    Tools/sign-adhoc.sh "{{ app }}"
-    rsync -a --delete "{{ app }}/" "{{ install_dir }}/Veil.app/"
-    @echo "Installed polite variant to {{ install_dir }}/Veil.app"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    ditto "{{ app }}" "$work/Veil.app"
+    Tools/make-bundle-polite.sh "$work/Veil.app"
+    Tools/sign-adhoc.sh "$work/Veil.app"
+    rsync -a --delete "$work/Veil.app/" "{{ install_dir }}/Veil.app/"
+    echo "Installed polite variant to {{ install_dir }}/Veil.app"
 
 # Universal build packaged as Veil-default-editor.zip (claims file associations).
 zip: build-universal
@@ -122,11 +128,11 @@ zip-polite: build-universal
     #!/usr/bin/env bash
     set -euo pipefail
     work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
     ditto "{{ app }}" "$work/Veil.app"
     Tools/make-bundle-polite.sh "$work/Veil.app"
     Tools/sign-adhoc.sh "$work/Veil.app"
     ditto -c -k --keepParent --norsrc --noextattr --noacl "$work/Veil.app" Veil.zip
-    rm -rf "$work"
     echo "Packaged: Veil.zip"
 
 # Generate buildServer.json for SourceKit-LSP (requires xcode-build-server).
@@ -139,26 +145,33 @@ lsp:
 # format ever changes and the substitution silently no-ops, the build
 # would otherwise ship with the old version stamped into Info.plist.
 # Bump the version, commit and tag: `just release 0.8.3 /path/to/notes.md`.
-release version notes_file:
+release $version $notes_file:
     #!/usr/bin/env bash
     set -euo pipefail
-    test -f "{{ notes_file }}" || { echo "ERROR: notes file not found: {{ notes_file }}"; exit 1; }
-    sed -i '' 's/MARKETING_VERSION = [^;]*/MARKETING_VERSION = {{ version }}/' "{{ project }}/project.pbxproj"
-    total=$(grep -cE 'MARKETING_VERSION = ' "{{ project }}/project.pbxproj" || true)
-    ok=$(grep -cE 'MARKETING_VERSION = {{ version }};' "{{ project }}/project.pbxproj" || true)
+    pbxproj="{{ project }}/project.pbxproj"
+    case "$version" in
+        ''|*[!0-9A-Za-z._-]*)
+            echo "ERROR: invalid version: $version" >&2
+            exit 1
+            ;;
+    esac
+    test -f "$notes_file" || { echo "ERROR: notes file not found: $notes_file" >&2; exit 1; }
+    sed -i '' "s/MARKETING_VERSION = [^;]*/MARKETING_VERSION = ${version}/" "$pbxproj"
+    total=$(grep -cF 'MARKETING_VERSION = ' "$pbxproj" || true)
+    ok=$(grep -cF "MARKETING_VERSION = ${version};" "$pbxproj" || true)
     if [ "$total" != "$ok" ] || [ "$total" -eq 0 ]; then
-        echo "ERROR: sed left $ok of $total MARKETING_VERSION lines at {{ version }}; reverting pbxproj"
-        git checkout -- "{{ project }}/project.pbxproj"
+        echo "ERROR: sed left $ok of $total MARKETING_VERSION lines at $version; reverting pbxproj" >&2
+        git checkout -- "$pbxproj"
         exit 1
     fi
-    git add "{{ project }}/project.pbxproj"
-    git commit -m "Release v{{ version }}"
+    git add "$pbxproj"
+    git commit -m "Release v${version}"
     # --cleanup=verbatim preserves Markdown section headers like `## Features`
     # in the tag annotation. Git's default cleanup mode treats `#` as a comment
     # leader and strips those lines, which would silently drop the section
     # structure that the GitHub Release body inherits from the tag.
-    git tag -a v{{ version }} -F "{{ notes_file }}" --cleanup=verbatim
-    echo "Tagged v{{ version }}. To publish: git push origin master --tags"
+    git tag -a "v${version}" -F "$notes_file" --cleanup=verbatim
+    echo "Tagged v${version}. To publish: git push origin master --tags"
 
 # Machine-specific recipes (deploying to particular hosts and install paths)
 # live in an uncommitted justfile.local next to this file, imported when present.

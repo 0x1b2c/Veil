@@ -41,17 +41,20 @@ Required: version number (e.g., `/release 0.5`).
    ```
    git push origin master --tags
    ```
-   CI builds a universal binary, packages Veil.zip, and creates the GitHub Release.
-9. Wait for CI to finish, then update the Homebrew cask:
+   CI builds a universal binary, packages `Veil.zip` and `Veil-default-editor.zip`, and creates the GitHub Release.
+9. Wait for CI to finish, then update both Homebrew casks:
    - Wait for the release workflow to complete:
      ```
      gh run watch -R 0x1b2c/Veil $(gh run list -R 0x1b2c/Veil -w Build --limit 1 --json databaseId -q '.[0].databaseId')
      ```
-   - Download the release zip and compute SHA256:
+   - Download both release zips into a temporary directory and compute their SHA256 hashes:
      ```
-     gh release download v<version> -R 0x1b2c/Veil -p Veil.zip -D /tmp && shasum -a 256 /tmp/Veil.zip
+     tmp=$(mktemp -d)
+     gh release download v<version> -R 0x1b2c/Veil -p Veil.zip -p Veil-default-editor.zip -D "$tmp"
+     shasum -a 256 "$tmp/Veil.zip" "$tmp/Veil-default-editor.zip"
+     rm -rf "$tmp"
      ```
-   - Update `homebrew-veil/Casks/veil.rb` with the new version and sha256
+   - Update both `homebrew-veil/Casks/veil.rb` (with `Veil.zip`'s sha256) and `homebrew-veil/Casks/veil-default-editor.rb` (with `Veil-default-editor.zip`'s sha256) to the new version and hashes
    - Commit and push the homebrew-veil repo:
      ```
      git -C homebrew-veil commit -am "Update to v<version>"
