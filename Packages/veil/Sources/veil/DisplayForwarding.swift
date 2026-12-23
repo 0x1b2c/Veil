@@ -5,10 +5,11 @@ import VeilCore
 /// files. When the human behind this command sits on another machine (per
 /// wezterm's client metadata), the CLI does not open a local window: it
 /// keeps one headless
-/// `nvim --headless --listen` per project root (tracked in the registry),
-/// sends the requested files and the nvim arguments that still apply to a
-/// running nvim into it, and broadcasts a user var telling
-/// the viewer's machine to attach a Veil window via `veil --veil-connect`.
+/// `nvim --headless --listen` per workspace root (git root, or cwd outside
+/// a repository; tracked in the registry), sends the requested files and
+/// the nvim arguments that still apply to a running nvim into it, and
+/// broadcasts a user var telling the viewer's machine to attach a Veil
+/// window via `veil --veil-connect`.
 enum DisplayForwarding {
     // MARK: - Viewer detection
 
@@ -31,16 +32,17 @@ enum DisplayForwarding {
     static func forward(nvimArgs: [String], to viewer: String) -> Bool {
         // Translate before touching any server: a refused argument must not
         // leave a freshly spawned workspace behind.
+        let cwd = FileManager.default.currentDirectoryPath
         let openExpression: String?
         do {
             openExpression = try WorkspaceNvimArguments.remoteExpression(
-                for: nvimArgs, cwd: FileManager.default.currentDirectoryPath)
+                for: nvimArgs, cwd: cwd)
         } catch {
             fputs("veil: \(error.message)\n", stderr)
             return false
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let root = resolveWorkspaceRoot(home: home)
+        let root = resolveWorkspaceRoot(cwd: cwd)
         let name = WorkspaceRoot.name(of: root, home: home)
         let currentHost: String?
         switch resolveListenHost() {
@@ -143,20 +145,20 @@ enum DisplayForwarding {
 
     // MARK: - Workspace identity
 
-    /// Project root = git root; anything outside a repository shares one
-    /// default workspace rooted at $HOME instead of spawning a server per
-    /// random directory.
-    private static func resolveWorkspaceRoot(home: String) -> String {
+    /// Workspace root = git root when inside a repository, or the current
+    /// directory itself outside one so unrelated non-git directories open
+    /// in separate workspaces instead of sharing `$HOME`.
+    private static func resolveWorkspaceRoot(cwd: String) -> String {
+        let gitTopLevel: String?
         if let result = runCapture(
             "/usr/bin/env", ["git", "rev-parse", "--show-toplevel"], timeout: 3),
-            result.status == 0,
-            let output = String(data: result.stdout, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-            !output.isEmpty
+            result.status == 0
         {
-            return output
+            gitTopLevel = String(data: result.stdout, encoding: .utf8)
+        } else {
+            gitTopLevel = nil
         }
-        return home
+        return WorkspaceRoot.resolve(gitTopLevel: gitTopLevel, cwd: cwd)
     }
 
     private static var configPath: URL {
