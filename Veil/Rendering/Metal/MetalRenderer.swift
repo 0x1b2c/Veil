@@ -581,10 +581,9 @@ nonisolated final class MetalRenderer {
             if runLen == 1 {
                 shaped = [ShapedGlyph(text: text, colOffset: 0, cellCount: 1)]
             } else {
-                var runText = ""
-                for i in runStartCol..<runEnd { runText += cells[i].text }
+                let cellTexts = cells[runStartCol..<runEnd].map(\.text)
                 shaped = atlas.shapeRun(
-                    runText, font: font,
+                    cellTexts, font: font,
                     bold: lastFgAttrs.bold, italic: lastFgAttrs.italic)
             }
 
@@ -612,7 +611,7 @@ nonisolated final class MetalRenderer {
                     text: glyph.text, font: font,
                     bold: lastFgAttrs.bold, italic: lastFgAttrs.italic,
                     cellSize: cellSize, cellCount: glyph.cellCount)
-                let glyphW = region.drawWidth * Float(atlas.scale)
+                let glyphW = region.drawWidth * scale
                 let quadW: Float
                 if glyphW > allocatedW {
                     // Single-cell overflow (Nerd Font icons, italic tails):

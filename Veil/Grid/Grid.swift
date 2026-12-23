@@ -107,7 +107,9 @@ final class Grid {
         // Neovim grid_scroll uses exclusive bottom/right
         let bot = bottom - 1
         let rt = right - 1
-        guard top >= 0, bot < size.rows, left >= 0, rt < size.cols else { return }
+        guard top >= 0, top <= bot, bot < size.rows, left >= 0, left <= rt, rt < size.cols else {
+            return
+        }
 
         let colRange = left...rt
 

@@ -58,17 +58,51 @@ final class GlyphAtlasTests {
     /// Devanagari word for "Hindi": its pre-base vowel sign is reordered
     /// ahead of its consonant and its conjunct merges glyphs, so the glyphs'
     /// string indices do not ascend.
-    let reorderedRun = "\u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940}"
+    let reorderedCells = ["\u{0939}\u{093F}", "\u{0928}\u{094D}", "\u{0926}\u{0940}"]
 
     @Test("A run whose glyphs come out of string order is shaped without crashing")
     func reorderedRunIsShapedCellByCell() throws {
         let fonts = [font, NSFont(name: "Menlo", size: 14)].compactMap { $0 }
         for font in fonts {
-            let glyphs = shapeRunText(reorderedRun, font: font, bold: false, italic: false)
-            #expect(glyphs.map(\.text).joined() == reorderedRun, "\(font.fontName)")
-            let columns = reorderedRun.count
+            let glyphs = shapeRunText(reorderedCells, font: font, bold: false, italic: false)
+            #expect(glyphs.map(\.text) == reorderedCells, "\(font.fontName)")
             #expect(
-                glyphs.allSatisfy { $0.colOffset + $0.cellCount <= columns }, "\(font.fontName)")
+                glyphs.allSatisfy { $0.colOffset + $0.cellCount <= reorderedCells.count },
+                "\(font.fontName)")
         }
+    }
+
+    @Test("Shaping preserves explicit Neovim cell columns across Indic Virama conjuncts")
+    func shapingPreservesNeovimCellBoundariesForIndicConjunct() {
+        // Swift merges the Virama conjunct "\u{0928}\u{094D}\u{0926}\u{0940}"
+        // into one Character, so the joined String has count 3 while Neovim
+        // places it across 4 cells.
+        let cells = ["\u{0939}\u{093F}", "\u{0928}\u{094D}", "\u{0926}\u{0940}", "."]
+        #expect(cells.joined().count < cells.count)
+
+        let fonts = [font, NSFont(name: "Menlo", size: 14)].compactMap { $0 }
+        for font in fonts {
+            let glyphs = shapeRunText(cells, font: font, bold: false, italic: false)
+            #expect(glyphs.map(\.text) == cells, "\(font.fontName)")
+            #expect(glyphs.map(\.colOffset) == [0, 1, 2, 3], "\(font.fontName)")
+            #expect(glyphs.map(\.cellCount) == [1, 1, 1, 1], "\(font.fontName)")
+        }
+    }
+
+    @Test("Decomposing scripts such as Thai SARA AM do not emit empty glyph slices")
+    func decomposingThaiRunHasNoEmptySlices() {
+        let cells = ["\u{0E04}", "\u{0E33}", "."]
+        let glyphs = shapeRunText(cells, font: font, bold: false, italic: false)
+        #expect(glyphs.allSatisfy { !$0.text.isEmpty })
+        #expect(glyphs.map(\.text).joined() == cells.joined())
+    }
+
+    @Test("Zero-advance glyphs are stored with at least a 1x1 atlas region")
+    func zeroAdvanceGlyphStoresNonEmptyRegion() {
+        let region = atlas.region(
+            text: "\u{200B}", font: font, bold: false, italic: false,
+            cellSize: CGSize(width: 0, height: 0), cellCount: 2)
+        #expect(region.uMax - region.u >= 1)
+        #expect(region.vMax - region.v >= 1)
     }
 }

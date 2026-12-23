@@ -124,10 +124,9 @@ nonisolated final class RowRenderer: @unchecked Sendable {
             if runLen == 1 {
                 shaped = [ShapedGlyph(text: text, colOffset: 0, cellCount: 1)]
             } else {
-                var runText = ""
-                for i in runStartCol..<runEnd { runText += row[i].text }
+                let cellTexts = row[runStartCol..<runEnd].map(\.text)
                 shaped = shapeRunText(
-                    runText, font: font, bold: attrs.bold, italic: attrs.italic)
+                    cellTexts, font: font, bold: attrs.bold, italic: attrs.italic)
             }
 
             for glyph in shaped {

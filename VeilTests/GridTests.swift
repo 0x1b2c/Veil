@@ -121,6 +121,31 @@ final class GridTests {
         }
     }
 
+    @Test("Scrolling an empty or inverted region is ignored without marking rows dirty")
+    func degenerateScrollRegionsAreIgnored() {
+        grid.putCells(row: 0, colStart: 0, data: [GridCellData(text: "A", hlId: 0, repeats: 5)])
+        grid.putCells(row: 1, colStart: 0, data: [GridCellData(text: "B", hlId: 0, repeats: 5)])
+        grid.putCells(row: 2, colStart: 0, data: [GridCellData(text: "C", hlId: 0, repeats: 5)])
+        grid.clearDirty()
+
+        let degenerateRegions: [(top: Int, bottom: Int, left: Int, right: Int, rows: Int)] = [
+            (top: 1, bottom: 1, left: 0, right: 5, rows: 1),
+            (top: 2, bottom: 1, left: 0, right: 5, rows: -1),
+            (top: 0, bottom: 3, left: 2, right: 2, rows: 1),
+            (top: 0, bottom: 3, left: 4, right: 2, rows: -1),
+        ]
+        for region in degenerateRegions {
+            grid.scroll(
+                top: region.top, bottom: region.bottom,
+                left: region.left, right: region.right, rows: region.rows)
+        }
+
+        #expect(grid.cells[0][0].text == "A")
+        #expect(grid.cells[1][0].text == "B")
+        #expect(grid.cells[2][0].text == "C")
+        #expect(grid.dirtyRows.isEmpty)
+    }
+
     @Test func cursorGoto() {
         grid.cursorGoto(row: 2, col: 3)
         #expect(grid.cursorPosition.row == 2)

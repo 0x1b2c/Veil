@@ -32,15 +32,16 @@ nonisolated func fontVariant(_ font: NSFont, bold: Bool, italic: Bool) -> NSFont
     return font
 }
 
-/// Shape a run of text using CoreText to detect font ligatures.
+/// Shape a run of Neovim cells using CoreText to detect font ligatures.
 /// Handles both traditional ligatures (glyph merging, fewer glyphs) and
 /// contextual alternates (calt, same glyph count but different glyph IDs).
 /// Most programming fonts (Fira Code, JetBrains Mono) use calt.
 nonisolated func shapeRunText(
-    _ runText: String, font: NSFont, bold: Bool, italic: Bool
+    _ cellTexts: [String], font: NSFont, bold: Bool, italic: Bool
 ) -> [ShapedGlyph] {
-    if !ligaturesEnabled { return perCharacterGlyphs(runText) }
+    if !ligaturesEnabled || cellTexts.isEmpty { return perCharacterGlyphs(cellTexts) }
 
+    let runText = cellTexts.joined()
     let drawFont = fontVariant(font, bold: bold, italic: italic)
 
     let attributes: [NSAttributedString.Key: Any] = [.font: drawFont]
@@ -67,16 +68,12 @@ nonisolated func shapeRunText(
             drawFont, utf16, &unshapedIDs, utf16.count)
 
         if !allCovered || shapedIDs == unshapedIDs {
-            return perCharacterGlyphs(runText)
+            return perCharacterGlyphs(cellTexts)
         }
 
         // Contextual alternates detected: group consecutive changed glyphs
-        var utf16ToCol = [Int]()
-        var colIdx = 0
-        for char in runText {
-            for _ in 0..<char.utf16.count { utf16ToCol.append(colIdx) }
-            colIdx += 1
-        }
+        let utf16ToCol = utf16ColumnMap(for: cellTexts)
+        let totalCols = cellTexts.count
 
         var result = [ShapedGlyph]()
         var i = 0
@@ -99,7 +96,11 @@ nonisolated func shapeRunText(
                 while end < utf16.count && shapedIDs[end] != unshapedIDs[end] {
                     end += 1
                 }
-                let endCol = (end < utf16ToCol.count) ? utf16ToCol[end] : colIdx
+                if end > i && end < utf16.count {
+                    let lastCol = utf16ToCol[end - 1]
+                    while end < utf16.count && utf16ToCol[end] == lastCol { end += 1 }
+                }
+                let endCol = (end < utf16ToCol.count) ? utf16ToCol[end] : totalCols
                 let cellCount = max(endCol - col, 1)
                 let startIdx = runText.utf16.index(
                     runText.utf16.startIndex, offsetBy: i)
@@ -116,15 +117,11 @@ nonisolated func shapeRunText(
     }
 
     // Traditional ligature: fewer glyphs than characters (glyph merging)
-    var utf16ToCol = [Int]()
-    var colIdx = 0
-    for char in runText {
-        for _ in 0..<char.utf16.count { utf16ToCol.append(colIdx) }
-        colIdx += 1
-    }
-    let totalCols = colIdx
+    let utf16ToCol = utf16ColumnMap(for: cellTexts)
+    let totalCols = cellTexts.count
 
     var result = [ShapedGlyph]()
+    var previousUtf16End = 0
     for ctRun in ctRuns {
         let glyphCount = CTRunGetGlyphCount(ctRun)
         guard glyphCount > 0 else { continue }
@@ -141,10 +138,17 @@ nonisolated func shapeRunText(
             // before its consonant) leave string indices out of order, so a
             // glyph has no contiguous slice of text; draw such a run cell by
             // cell instead.
-            guard utf16Start <= utf16End, utf16Start < utf16.count, utf16End <= utf16.count
+            guard utf16Start >= previousUtf16End,
+                utf16Start <= utf16End,
+                utf16End <= utf16.count
             else {
-                return perCharacterGlyphs(runText)
+                return perCharacterGlyphs(cellTexts)
             }
+            previousUtf16End = utf16End
+            // Decomposing scripts (such as Thai U+0E33) emit multiple glyphs
+            // sharing one string index; skip the empty leading slice so the
+            // full character is emitted once.
+            guard utf16Start < utf16End else { continue }
 
             let startCol = utf16ToCol[utf16Start]
             let endCol = (utf16End < utf16ToCol.count) ? utf16ToCol[utf16End] : totalCols
@@ -161,18 +165,22 @@ nonisolated func shapeRunText(
         }
     }
 
-    return result.isEmpty ? perCharacterGlyphs(runText) : result
+    return result.isEmpty ? perCharacterGlyphs(cellTexts) : result
 }
 
-nonisolated private func perCharacterGlyphs(_ text: String) -> [ShapedGlyph] {
-    var result = [ShapedGlyph]()
-    result.reserveCapacity(text.count)
-    var col = 0
-    for char in text {
-        result.append(ShapedGlyph(text: String(char), colOffset: col, cellCount: 1))
-        col += 1
+nonisolated private func utf16ColumnMap(for cellTexts: [String]) -> [Int] {
+    var utf16ToCol = [Int]()
+    utf16ToCol.reserveCapacity(cellTexts.reduce(0) { $0 + $1.utf16.count })
+    for (col, cellText) in cellTexts.enumerated() {
+        for _ in 0..<cellText.utf16.count { utf16ToCol.append(col) }
     }
-    return result
+    return utf16ToCol
+}
+
+nonisolated private func perCharacterGlyphs(_ cellTexts: [String]) -> [ShapedGlyph] {
+    cellTexts.enumerated().map { col, text in
+        ShapedGlyph(text: text, colOffset: col, cellCount: 1)
+    }
 }
 
 nonisolated final class GlyphAtlas {
@@ -213,7 +221,7 @@ nonisolated final class GlyphAtlas {
     }
 
     private struct ShapingKey: Hashable {
-        let text: String
+        let cells: [String]
         let fontName: String
         let fontSize: CGFloat
         let bold: Bool
@@ -347,13 +355,13 @@ nonisolated final class GlyphAtlas {
     }
 
     func shapeRun(
-        _ runText: String, font: NSFont, bold: Bool, italic: Bool
+        _ cellTexts: [String], font: NSFont, bold: Bool, italic: Bool
     ) -> [ShapedGlyph] {
         let key = ShapingKey(
-            text: runText, fontName: font.fontName, fontSize: font.pointSize,
+            cells: cellTexts, fontName: font.fontName, fontSize: font.pointSize,
             bold: bold, italic: italic)
         if let cached = shapingCache[key] { return cached }
-        let result = shapeRunText(runText, font: font, bold: bold, italic: italic)
+        let result = shapeRunText(cellTexts, font: font, bold: bold, italic: italic)
         shapingCache[key] = result
         return result
     }
@@ -390,12 +398,12 @@ nonisolated final class GlyphAtlas {
         render: (Int, Int, CGFloat) -> [UInt8]
     ) -> Region {
         var renderWidth = drawWidth
-        var pixelW = Int(ceil(renderWidth * scale))
+        var pixelW = max(Int(ceil(renderWidth * scale)), 1)
         if pixelW > maxEntryWidth {
             pixelW = maxEntryWidth
             renderWidth = CGFloat(pixelW) / scale
         }
-        let pixelH = Int(ceil(cellHeight * scale))
+        let pixelH = max(Int(ceil(cellHeight * scale)), 1)
 
         // Check if we need to move to next row
         if nextX + pixelW > atlasWidth {
