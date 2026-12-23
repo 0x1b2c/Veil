@@ -50,7 +50,7 @@ Display forwarding requires Veil and WezTerm on both **A** and **B**:
 
 - **Direct Tailscale connection (instead of SSH tunnels)**: Neovim's remote protocol has no authentication. Because each workspace runs its own background `nvim` on **B**, Veil connects directly over Tailscale rather than managing a separate SSH tunnel per workspace. Use this only when your tailnet contains your own devices, or when Tailscale ACLs restrict access.
 - **Trusted mux hosts**: Veil's WezTerm handler ignores local tabs and plain `ssh` sessions and validates the host and port, acting only on attached WezTerm mux panes. Only attach WezTerm mux to hosts you trust.
-- **Custom `workspace_host`**: if you do not use Tailscale, set `workspace_host` in `veil.toml` on **B** to an IPv4 address or hostname that **A** can reach. If the config cannot be read or the value is invalid, `veil` exits with an error rather than silently falling back to Tailscale.
+- **Custom `workspace_host`**: if you do not use Tailscale, set `workspace_host` as a top-level key in `veil.toml` on **B** (before any `[section]` header such as `[keyboard]`) to an IPv4 address or hostname (without a port) that **A** can reach. If the config cannot be read or the value is invalid, `veil` exits with an error rather than silently falling back to Tailscale.
 
 > [!WARNING]
 > Setting a LAN address exposes unauthenticated Neovim RPC to every machine on that network (anyone on the LAN can connect and run commands inside `nvim` on **B**).
