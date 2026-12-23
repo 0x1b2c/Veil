@@ -35,6 +35,7 @@ public enum LocalAddresses {
             let fd = socket(
                 info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
             if fd >= 0 {
+                _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
                 defer { close(fd) }
                 if bind(fd, info.pointee.ai_addr, info.pointee.ai_addrlen) != 0,
                     errno == EADDRINUSE

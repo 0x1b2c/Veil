@@ -7,13 +7,26 @@ struct WorkspaceServerStartupTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", script]
-        try process.run()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try TestSubprocess.run(process)
         return process
+    }
+
+    private func cleanup(_ process: Process) {
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            let deadline = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
     }
 
     @Test func serverThatNeverAnswersIsEnded() throws {
         let process = try start("exec /bin/sleep 60")
-        defer { if process.isRunning { process.terminate() } }
+        defer { cleanup(process) }
 
         let ready = WorkspaceServerStartup.awaitReady(
             process, timeout: 0.15, interval: 0.05, answers: { false })
@@ -25,7 +38,7 @@ struct WorkspaceServerStartupTests {
     @Test func serverIgnoringTerminationIsEndedAnyway() throws {
         // An nvim wedged in its startup scripts may never act on SIGTERM.
         let process = try start("trap '' TERM; exec /bin/sleep 60")
-        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        defer { cleanup(process) }
 
         let ready = WorkspaceServerStartup.awaitReady(
             process, timeout: 0.5, interval: 0.1, answers: { false })
@@ -39,7 +52,7 @@ struct WorkspaceServerStartupTests {
         // starting can take until its own timeout; the wait ends on the
         // clock, not after a fixed number of probes.
         let process = try start("exec /bin/sleep 60")
-        defer { if process.isRunning { process.terminate() } }
+        defer { cleanup(process) }
         let began = Date()
 
         let ready = WorkspaceServerStartup.awaitReady(
@@ -68,7 +81,7 @@ struct WorkspaceServerStartupTests {
 
     @Test func serverThatAnswersIsLeftRunning() throws {
         let process = try start("exec /bin/sleep 60")
-        defer { process.terminate() }
+        defer { cleanup(process) }
         var probes = 0
 
         let ready = WorkspaceServerStartup.awaitReady(
@@ -87,12 +100,30 @@ struct WorkspaceServerStartupTests {
 /// while it is armed they reach its handler instead of ending the process.
 @Suite(.serialized)
 struct WorkspaceServerInterruptTests {
-    @Test func interruptingVeilWhileTheServerStartsEndsTheServer() throws {
+    private func startSleeper() throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
         process.arguments = ["60"]
-        try process.run()
-        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try TestSubprocess.run(process)
+        return process
+    }
+
+    private func cleanup(_ process: Process) {
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            let deadline = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+    }
+
+    @Test func interruptingVeilWhileTheServerStartsEndsTheServer() throws {
+        let process = try startSleeper()
+        defer { cleanup(process) }
         let interrupted = DispatchSemaphore(value: 0)
         let received = ReceivedSignal()
 
@@ -109,11 +140,8 @@ struct WorkspaceServerInterruptTests {
     }
 
     @Test func aDisarmedGuardLeavesTheServerRunning() throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["60"]
-        try process.run()
-        defer { process.terminate() }
+        let process = try startSleeper()
+        defer { cleanup(process) }
 
         let guarded = WorkspaceServerStartup.InterruptGuard(ending: process) { _ in }
         var committed = false
@@ -128,11 +156,8 @@ struct WorkspaceServerInterruptTests {
     }
 
     @Test func interruptedGuardRunsExitOnceAndSkipsCommit() throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["60"]
-        try process.run()
-        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        let process = try startSleeper()
+        defer { cleanup(process) }
         let interrupted = DispatchSemaphore(value: 0)
         let received = ReceivedSignals()
 
@@ -160,11 +185,8 @@ struct WorkspaceServerInterruptTests {
     }
 
     @Test func awaitReadyStopsWhenInterruptedByGuard() throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["60"]
-        try process.run()
-        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        let process = try startSleeper()
+        defer { cleanup(process) }
         let received = ReceivedSignals()
         let guarded = WorkspaceServerStartup.InterruptGuard(ending: process, signals: [SIGINT]) {
             signal in
@@ -188,10 +210,54 @@ struct WorkspaceServerInterruptTests {
         #expect(received.all == [SIGINT])
         #expect(!process.isRunning)
     }
+
+    @Test func awaitReadyWaitsForInterruptTeardownEvenWhenProbeAnswers() throws {
+        let process = try startSleeper()
+        defer { cleanup(process) }
+        let enteredExit = DispatchSemaphore(value: 0)
+        let teardownFinished = ReceivedFlag()
+        let guarded = WorkspaceServerStartup.InterruptGuard(ending: process, signals: [SIGINT]) {
+            _ in
+            enteredExit.signal()
+            Thread.sleep(forTimeInterval: 0.15)
+            teardownFinished.set()
+        }
+        defer { guarded.disarm() }
+
+        let ready = WorkspaceServerStartup.awaitReady(
+            process, timeout: 5, interval: 0.05, interruptGuard: guarded
+        ) {
+            kill(getpid(), SIGINT)
+            _ = enteredExit.wait(timeout: .now() + 5)
+            return true
+        }
+
+        #expect(!ready)
+        #expect(guarded.isInterrupted)
+        #expect(teardownFinished.value)
+        #expect(!process.isRunning)
+    }
 }
 
 private final class ReceivedSignal: @unchecked Sendable {
     var value: Int32?
+}
+
+private final class ReceivedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    func set() {
+        lock.lock()
+        flag = true
+        lock.unlock()
+    }
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return flag
+    }
 }
 
 private final class ReceivedSignals: @unchecked Sendable {

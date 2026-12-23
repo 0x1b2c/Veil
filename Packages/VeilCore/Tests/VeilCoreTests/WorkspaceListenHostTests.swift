@@ -121,7 +121,10 @@ struct WorkspaceConfiguredHostTests {
         #expect(problem.contains("whitespace"))
     }
 
-    @Test(arguments: ["[127.0.0.1]", "a2.local#frag", "user@a2.local", ".a2.local", "a2..local"])
+    @Test(arguments: [
+        "[127.0.0.1]", "a2.local#frag", "user@a2.local", ".a2.local", "a2..local",
+        "foo.-bar.local", "foo-.bar.local",
+    ])
     func bracketsAndDelimitersAreRefused(host: String) {
         #expect(WorkspaceListenHost.problem(withConfiguredHost: host) != nil)
     }

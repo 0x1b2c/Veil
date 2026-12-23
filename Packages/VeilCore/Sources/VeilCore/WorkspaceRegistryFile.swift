@@ -50,7 +50,12 @@ public struct WorkspaceRegistryFile: Sendable {
         do {
             try handle.write(contentsOf: data)
             try handle.close()
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+            // POSIX rename replaces atomically with the 0600 temp inode;
+            // FileManager.replaceItemAt copies permissions from an existing
+            // target and would revert an upgraded 0644 registry back to 0644.
+            guard rename(tmp.path, url.path) == 0 else {
+                throw POSIXError(.init(rawValue: errno) ?? .EIO)
+            }
         } catch {
             try? handle.close()
             try? FileManager.default.removeItem(at: tmp)

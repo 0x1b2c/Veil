@@ -208,7 +208,7 @@ final class HeadlessNvim {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try process.run()
+        try TestSubprocess.run(process)
         for _ in 0..<50 {
             if (try? eval("1")) == "1" { return }
             Thread.sleep(forTimeInterval: 0.1)
@@ -273,12 +273,12 @@ final class HeadlessNvim {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["nvim"] + arguments
-        let stdout = Pipe()
-        let stderr = Pipe()
+        let stdout = TestSubprocess.cloexecPipe()
+        let stderr = TestSubprocess.cloexecPipe()
         process.standardOutput = stdout
         process.standardError = stderr
         process.standardInput = FileHandle.nullDevice
-        try process.run()
+        try TestSubprocess.run(process)
         let output = stdout.fileHandleForReading.readDataToEndOfFile()
         let errorOutput = stderr.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()

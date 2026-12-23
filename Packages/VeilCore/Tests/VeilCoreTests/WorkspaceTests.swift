@@ -120,9 +120,9 @@ struct WorkspaceViewerTests {
         // customized reports something else entirely elsewhere.
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/hostname")
-        let pipe = Pipe()
+        let pipe = TestSubprocess.cloexecPipe()
         process.standardOutput = pipe
-        try process.run()
+        try TestSubprocess.run(process)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         let expected = String(decoding: data, as: UTF8.self)

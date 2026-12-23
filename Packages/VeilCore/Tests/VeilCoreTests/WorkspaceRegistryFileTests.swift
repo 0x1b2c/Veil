@@ -63,6 +63,24 @@ struct WorkspaceRegistryFileTests {
         #expect(try mode(of: directory.appendingPathComponent("registry.lock")) == 0o600)
     }
 
+    @Test func saveTightensPermissionsOfPreexistingWorldReadableRegistry() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let registryURL = directory.appendingPathComponent("registry.json")
+        try Data("{}".utf8).write(to: registryURL)
+        #expect(chmod(registryURL.path, 0o644) == 0)
+
+        let file = WorkspaceRegistryFile(directory: directory)
+        let updated: WorkspaceRegistry.Table = ["/p": .init(host: "127.0.0.1", port: 6800, pid: 7)]
+        try file.save(updated)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: registryURL.path)
+        let number = try #require(attrs[.posixPermissions] as? NSNumber)
+        #expect((number.intValue & 0o777) == 0o600)
+        #expect(file.load() == updated)
+    }
+
     @Test func stateDirectoryHonorsOnlyAbsoluteXdgStateHome() {
         let home = URL(fileURLWithPath: "/Users/someone")
         #expect(

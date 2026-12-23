@@ -18,7 +18,8 @@ public enum WorkspaceServerStartup {
         while process.isRunning {
             if interruptGuard?.isInterrupted == true { break }
             if answers() {
-                return !(interruptGuard?.isInterrupted ?? false)
+                if interruptGuard?.isInterrupted == true { break }
+                return true
             }
             if interruptGuard?.isInterrupted == true { break }
             if Date().addingTimeInterval(interval) >= deadline { break }
@@ -39,6 +40,11 @@ public enum WorkspaceServerStartup {
 
     /// SIGTERM first, so nvim can stop the jobs its startup scripts began;
     /// SIGKILL once `grace` has passed, for an nvim too wedged to act on it.
+    ///
+    /// Polls `process.isRunning` instead of calling `process.waitUntilExit()`:
+    /// `end` runs on a GCD worker thread inside `InterruptGuard`, where
+    /// `NSConcreteTask.waitUntilExit()` can livelock in `CFRunLoopRunSpecific`
+    /// even after the child has exited.
     fileprivate static func end(_ process: Process, grace: TimeInterval = 2) {
         // One that already exited has been reaped; its pid may name another
         // process by now.
@@ -50,8 +56,11 @@ public enum WorkspaceServerStartup {
         }
         if process.isRunning {
             kill(process.processIdentifier, SIGKILL)
+            let killDeadline = Date().addingTimeInterval(grace)
+            while process.isRunning, Date() < killDeadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
         }
-        process.waitUntilExit()
     }
 
     /// Ends a server that is still starting when `veil` is interrupted
@@ -99,17 +108,26 @@ public enum WorkspaceServerStartup {
             let queue = DispatchQueue(label: "org.1b2c.Veil.workspace-server-interrupt")
             queue.setSpecific(key: Self.queueKey, value: true)
             self.queue = queue
+            let registered = DispatchGroup()
             for signo in signals {
                 // A dispatch source sees a signal only once its default
                 // action, ending the process, is off.
                 previous[signo] = signal(signo, SIG_IGN)
                 let source = DispatchSource.makeSignalSource(signal: signo, queue: queue)
+                registered.enter()
+                source.setRegistrationHandler {
+                    registered.leave()
+                }
                 source.setEventHandler {
                     self.handleSignal(signo, process: process, exit: exit)
                 }
                 source.resume()
                 sources.append(source)
             }
+            // Wait until libdispatch has installed every EVFILT_SIGNAL kevent
+            // in the kernel so a signal arriving right after init returns
+            // cannot be dropped into SIG_IGN.
+            registered.wait()
         }
 
         private func handleSignal(

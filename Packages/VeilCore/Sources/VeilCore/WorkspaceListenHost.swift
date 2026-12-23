@@ -102,8 +102,10 @@ public enum WorkspaceListenHost {
             return "it would listen on every interface and give the viewer no address to "
                 + "connect to; set the one address other machines should reach"
         }
-        guard !host.isEmpty, !host.hasPrefix("."), !host.hasSuffix("."),
-            !host.hasPrefix("-"), !host.hasSuffix("-"), !host.contains(".."),
+        guard !host.isEmpty,
+            host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
+                !label.isEmpty && !label.hasPrefix("-") && !label.hasSuffix("-")
+            }),
             host.unicodeScalars.allSatisfy({ scalar in
                 (scalar >= "A" && scalar <= "Z") || (scalar >= "a" && scalar <= "z")
                     || (scalar >= "0" && scalar <= "9") || scalar == "." || scalar == "-"

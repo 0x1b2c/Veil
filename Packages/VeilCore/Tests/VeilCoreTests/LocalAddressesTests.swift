@@ -20,8 +20,10 @@ struct LocalAddressesTests {
     }
 
     @Test func detectsOccupiedAndFreeLocalTCPPorts() throws {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        let fd = TestSubprocess.cloexecTCPSocket()
         try #require(fd >= 0)
+        var closed = false
+        defer { if !closed { close(fd) } }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -47,6 +49,7 @@ struct LocalAddressesTests {
 
         #expect(LocalAddresses.isTCPPortInUse(host: "127.0.0.1", port: port))
         close(fd)
+        closed = true
         #expect(!LocalAddresses.isTCPPortInUse(host: "127.0.0.1", port: port))
     }
 
