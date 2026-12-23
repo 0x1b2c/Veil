@@ -136,6 +136,33 @@ struct WorkspaceNvimArgumentsTests {
         #expect(try nvim.bufferNames() == ["+2", "-d"])
         #expect(try nvim.windowsInCurrentTab() == ["-d:nodiff"])
     }
+
+    @Test func fileNamesWithNewlinesOpenLiterallyWithoutSplittingExCommands() throws {
+        let nvim = try HeadlessNvim()
+        defer { nvim.stop() }
+        let name = "line1\nlet g:veil_split_marker = 1"
+        try "hello\n".write(
+            to: nvim.directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+
+        let reply = try nvim.open(["-R", name])
+
+        #expect(WorkspaceNvimArguments.commandFailures(inReply: reply).isEmpty)
+        #expect(try nvim.eval("exists('g:veil_split_marker')") == "0")
+        #expect(try nvim.eval("bufname('%')") == nvim.directory.appendingPathComponent(name).path)
+        #expect(try nvim.eval("&readonly") == "1")
+    }
+
+    @Test func failingSecondaryDiffSplitFailsTheOpenOperation() throws {
+        let nvim = try HeadlessNvim()
+        defer { nvim.stop() }
+        _ = try nvim.eval(
+            "luaeval('vim.api.nvim_create_autocmd(\"BufReadPre\", {pattern = \"*/b.txt\", callback = function() error(\"simulated split failure\", 0) end})')"
+        )
+
+        #expect(throws: HeadlessNvim.Failure.self) {
+            try nvim.open(["-d", "a.txt", "b.txt"])
+        }
+    }
 }
 
 struct WorkspaceNvimArgumentsRefusalTests {
