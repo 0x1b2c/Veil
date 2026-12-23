@@ -84,7 +84,8 @@ Veil never prompts you to upgrade. This is by design: an update is something you
 Open `Veil.xcodeproj` in Xcode and run, or use [just](https://github.com/casey/just) (`brew install just`):
 
 ```
-just                # Release build (arm-only, fast)
+just                # List available recipes
+just build          # Release build (arm-only, fast)
 just debug          # Debug build
 just test           # Run unit tests
 just install        # Build + install to /Applications
@@ -94,8 +95,6 @@ just zip-polite     # Universal build + package as Veil.zip (polite variant)
 just clean          # Clean build artifacts
 just lsp            # Generate buildServer.json for SourceKit-LSP
 ```
-
-`just --list` shows every recipe with a one-line description.
 
 For Neovim/editor LSP support, run `just lsp` after cloning to generate `buildServer.json` (requires [xcode-build-server](https://github.com/nicklockwood/xcode-build-server)).
 

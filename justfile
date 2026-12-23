@@ -24,6 +24,10 @@ xcodebuild := "xcodebuild -project '" + project + "' -scheme " + scheme + " -des
 xcodebuild_universal := "xcodebuild -project '" + project + "' -scheme " + scheme + " -destination '" + dest_universal + "'"
 lsregister := "/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister"
 
+[private]
+default:
+    @{{ just_executable() }} --list
+
 # Release build for this Mac, arm64 only (fast).
 build:
     {{ xcodebuild }} -configuration Release -derivedDataPath "{{ derived }}" {{ no_profiling }} {{ no_signing }} -quiet
