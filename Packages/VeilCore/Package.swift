@@ -14,11 +14,19 @@ let package = Package(
         .target(
             name: "VeilCore",
             dependencies: [.product(name: "TOML", package: "swift-toml")],
-            plugins: [.plugin(name: "BuildVersionPlugin")]
+            exclude: ["workspace-apply.lua"],
+            plugins: [
+                .plugin(name: "BuildVersionPlugin"),
+                .plugin(name: "EmbedLuaPlugin"),
+            ]
         ),
         .testTarget(name: "VeilCoreTests", dependencies: ["VeilCore"]),
         .plugin(
             name: "BuildVersionPlugin",
+            capability: .buildTool()
+        ),
+        .plugin(
+            name: "EmbedLuaPlugin",
             capability: .buildTool()
         ),
     ]
