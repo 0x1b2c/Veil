@@ -43,7 +43,12 @@ end
 
 -- Whether a broadcast naming `viewer` is meant for the machine `hostname`.
 function M.is_for_this_machine(viewer, hostname)
-  return M.normalize_hostname(viewer) == M.normalize_hostname(hostname)
+  local target = M.normalize_hostname(viewer)
+  local current = M.normalize_hostname(hostname)
+  if target == '' or current == '' then
+    return false
+  end
+  return target == current
 end
 
 -- wezterm's Lua has no `debug` library, so this script cannot locate the
@@ -73,6 +78,24 @@ function M.find_veil(candidates)
   return nil
 end
 
+-- Whether `host` is a syntactically valid IPv4 address or hostname without
+-- ports, whitespace, path separators, or URL delimiters.
+function M.is_valid_host(host)
+  if type(host) ~= 'string' or host == '' then
+    return false
+  end
+  if not host:match('^[A-Za-z0-9.-]+$') then
+    return false
+  end
+  if host:sub(1, 1) == '.' or host:sub(-1) == '.' or host:sub(1, 1) == '-' or host:sub(-1) == '-' then
+    return false
+  end
+  if host:find('..', 1, true) then
+    return false
+  end
+  return true
+end
+
 -- The decoded payload, or nil and the reason it is unusable.
 function M.parse_request(json_parse, value)
   local ok, request = pcall(json_parse, value)
@@ -81,6 +104,9 @@ function M.parse_request(json_parse, value)
   end
   if type(request.host) ~= 'string' or type(request.port) ~= 'number' then
     return nil, 'payload lacks a host and port: ' .. tostring(value)
+  end
+  if not M.is_valid_host(request.host) then
+    return nil, 'payload host is invalid: ' .. tostring(value)
   end
   if request.port ~= math.floor(request.port) or request.port < 1 or request.port > 65535 then
     return nil, 'payload port is not a TCP port: ' .. tostring(value)
@@ -111,22 +137,89 @@ end
 M.local_domain = 'local'
 
 -- Whether a request raised in `pane` may open a window. `veil` raises it
--- in a pane of the mux it runs under, so only those are trusted: text
--- printed in a local pane, such as a file shown with `cat` or the output of
--- an SSH session to another host, must not choose the address Veil
--- connects to.
-function M.is_from_mux_pane(pane)
-  return pane:get_domain_name() ~= M.local_domain
+-- in a pane of the mux it runs under, so only attached mux domains are
+-- accepted: local panes, plain SSH domains (`multiplexing = "None"` or the
+-- built-in `SSH:` prefix), and container/WSL domains are rejected.
+--
+-- Deliberate trade-off: terminal output inside an attached mux pane (such
+-- as printing an untrusted file or running plain `ssh` inside the mux) can
+-- still emit a crafted `veil-edit` OSC 1337 sequence naming an arbitrary
+-- `host`. Veil intentionally does not enforce a target-host allowlist or a
+-- confirmation dialog here: display forwarding supports both Tailscale and
+-- custom `workspace_host` addresses with a single zero-config `dofile`
+-- line, accidental triggering requires exact JSON + matching viewer
+-- hostname, and remote RPC is limited to UI rendering and clipboard access
+-- (enabled only after Neovim initialization completes).
+function M.is_from_mux_pane(window, pane)
+  local domain = pane:get_domain_name()
+  if type(domain) ~= 'string' or domain == '' or domain == M.local_domain then
+    return false
+  end
+  if domain:sub(1, 4) == 'SSH:' then
+    return false
+  end
+
+  if type(window) == 'table' and type(window.effective_config) == 'function' then
+    local ok, cfg = pcall(function()
+      return window:effective_config()
+    end)
+    if ok and type(cfg) == 'table' then
+      for _, key in ipairs({ 'exec_domains', 'wsl_domains' }) do
+        if type(cfg[key]) == 'table' then
+          for _, entry in ipairs(cfg[key]) do
+            if type(entry) == 'table' and entry.name == domain then
+              return false
+            end
+          end
+        end
+      end
+
+      local has_configured_mux = false
+      if type(cfg.ssh_domains) == 'table' then
+        for _, entry in ipairs(cfg.ssh_domains) do
+          if type(entry) == 'table' then
+            local is_mux = entry.multiplexing ~= 'None'
+            if is_mux then
+              has_configured_mux = true
+            end
+            if entry.name == domain then
+              return is_mux
+            end
+          end
+        end
+      end
+
+      for _, key in ipairs({ 'unix_domains', 'tls_clients' }) do
+        if type(cfg[key]) == 'table' then
+          for _, entry in ipairs(cfg[key]) do
+            if type(entry) == 'table' then
+              has_configured_mux = true
+              if entry.name == domain then
+                return true
+              end
+            end
+          end
+        end
+      end
+
+      if has_configured_mux then
+        return false
+      end
+    end
+  end
+
+  return true
 end
 
-function M.on_user_var_changed(_, pane, name, value)
+function M.on_user_var_changed(window, pane, name, value)
   if name ~= M.user_var then
     return
   end
-  if not M.is_from_mux_pane(pane) then
+  if not M.is_from_mux_pane(window, pane) then
     wezterm.log_error(
-      'veil-edit: ignored a request raised in a pane of the local domain; '
-        .. 'only panes of an attached mux may open workspaces'
+      'veil-edit: ignored a request raised outside an attached mux domain ('
+        .. tostring(pane:get_domain_name())
+        .. '); only panes of an attached mux may open workspaces'
     )
     return
   end

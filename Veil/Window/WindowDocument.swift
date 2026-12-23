@@ -242,6 +242,8 @@ class WindowDocument: NSDocument, NvimViewDelegate {
                 ])
             if err != .nil {
                 NSLog("Veil: nvim setup failed: %@", "\(err)")
+            } else if isRemote {
+                await channel.enableClipboard()
             }
         } else {
             NSLog("Veil: failed to resolve nvim channel id, skipping setup")

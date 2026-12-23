@@ -56,11 +56,16 @@ local function fake_pane(domain)
 end
 
 -- Raises the user var in a pane of `domain`, by default a mux client domain.
-local function broadcast(fake, name, value, domain)
+local function broadcast(fake, name, value, domain, config)
   local pane = fake_pane(domain or '2b')
+  local window = config and {
+    effective_config = function()
+      return config
+    end,
+  } or {}
   for _, registration in ipairs(fake.handlers) do
     if registration.event == 'user-var-changed' then
-      registration.handler({}, pane, name, value)
+      registration.handler(window, pane, name, value)
     end
   end
 end
@@ -202,6 +207,71 @@ test('a port outside 1..65535 or with a fraction is logged instead of spawned', 
     expect_equal(fake.spawned, {})
     expect_equal(#fake.errors, 1)
   end
+end)
+
+test('a malformed host is logged instead of spawned', function()
+  for _, host in ipairs({
+    '',
+    '100.101.102.103:6700',
+    'a2.local#frag',
+    'user@a2.local',
+    'a2.local/path',
+    'a2 local',
+    '.a2.local',
+    'a2..local',
+    '-bad.local',
+  }) do
+    local fake = fake_wezterm()
+    load_script(fake, { system_veil })
+    broadcast(fake, 'veil-edit', payload({ host = host }))
+    expect_equal(fake.spawned, {})
+    expect_equal(#fake.errors, 1)
+  end
+end)
+
+test('non-mux SSH, exec, and WSL domains are rejected', function()
+  local config = {
+    ssh_domains = {
+      { name = '2b', multiplexing = 'WezTerm' },
+      { name = 'plain-ssh', multiplexing = 'None' },
+    },
+    exec_domains = {
+      { name = 'docker-dev' },
+    },
+    wsl_domains = {
+      { name = 'WSL:Ubuntu' },
+    },
+    unix_domains = {
+      { name = 'unix-mux' },
+    },
+    tls_clients = {
+      { name = 'tls-mux' },
+    },
+  }
+
+  for _, allowed in ipairs({ '2b', 'unix-mux', 'tls-mux' }) do
+    local fake = fake_wezterm()
+    load_script(fake, { system_veil })
+    broadcast(fake, 'veil-edit', payload(), allowed, config)
+    expect_equal(#fake.spawned, 1)
+    expect_equal(fake.errors, {})
+  end
+
+  for _, blocked in ipairs({ 'plain-ssh', 'SSH:server', 'docker-dev', 'WSL:Ubuntu', 'unknown-domain' }) do
+    local fake = fake_wezterm()
+    load_script(fake, { system_veil })
+    broadcast(fake, 'veil-edit', payload(), blocked, config)
+    expect_equal(fake.spawned, {})
+    expect_equal(#fake.errors, 1)
+  end
+end)
+
+test('empty normalized viewer or local hostname never matches', function()
+  local fake = fake_wezterm('.local')
+  load_script(fake, { system_veil })
+  broadcast(fake, 'veil-edit', payload({ viewer = '.local' }))
+  expect_equal(fake.spawned, {})
+  expect_equal(fake.errors, {})
 end)
 
 io.stdout:write(('Lua: %d passed, %d failed\n'):format(passed, failed))

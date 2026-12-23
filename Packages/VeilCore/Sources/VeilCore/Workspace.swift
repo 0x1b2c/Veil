@@ -103,6 +103,7 @@ public enum WorkspaceViewer {
             })
         else { return nil }
         let host = normalize(hostname: freshest.hostname)
+        guard !host.isEmpty else { return nil }
         if host == normalize(hostname: localHostname) { return .local }
         guard freshest.idleTime.secs < maxTrustedRemoteIdleSecs else { return nil }
         return .remote(host: host)

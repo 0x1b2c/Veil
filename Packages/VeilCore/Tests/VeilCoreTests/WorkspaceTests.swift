@@ -97,6 +97,19 @@ struct WorkspaceViewerTests {
         #expect(location == nil)
     }
 
+    @Test func emptyNormalizedClientHostnameIsUndecidable() {
+        let json = """
+            [
+              {
+                "hostname": ".local",
+                "idle_time": { "secs": 0, "nanos": 100 }
+              }
+            ]
+            """.data(using: .utf8)!
+        #expect(
+            WorkspaceViewer.location(ofFreshestClientIn: json, localHostname: "2b") == nil)
+    }
+
     @Test("@ws-001 this machine's name comes from the source wezterm reads")
     func localHostnameSharesItsSourceWithOtherTools() throws {
         // Scenario: editing while sitting at this machine opens a local
@@ -425,7 +438,8 @@ struct WorkspaceListedStatusTests {
 
     @Test func aHostOnlyAssumedFromThisRunIsMarkedAsSuch() {
         #expect(
-            WorkspaceRegistry.listedHost(of: .init(port: 6700, pid: 1), currentHost: "100.101.102.103")
+            WorkspaceRegistry.listedHost(
+                of: .init(port: 6700, pid: 1), currentHost: "100.101.102.103")
                 == "(100.101.102.103)")
         #expect(
             WorkspaceRegistry.listedHost(of: .init(port: 6700, pid: 1), currentHost: nil) == "-")

@@ -475,10 +475,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Scriptable remote entry (CLI --veil-connect). Idempotent per address: if a
     /// window is connected or still connecting to this address, activate it;
     /// otherwise open a new remote window, replacing one whose connection
-    /// failed. Address matching is exact string comparison: for a given
-    /// workspace display forwarding always sends the host its server was started
-    /// on, as recorded in the registry (the Tailscale IPv4 address or the
-    /// configured `workspace_host`), so no normalization is needed.
+    /// failed. Addresses are compared via `RemoteAddress.canonicalKey` so
+    /// `host:port` and `tcp://host:port` map to the same window.
     func connectOrActivateRemoteWindow(
         address: String, workspace: String?, renderer: NvimView.Renderer? = nil
     ) {
@@ -494,9 +492,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func remoteDocuments(for address: String) -> [WindowDocument] {
-        NSDocumentController.shared.documents
+        let key = RemoteAddress.canonicalKey(address)
+        return NSDocumentController.shared.documents
             .compactMap { $0 as? WindowDocument }
-            .filter { $0.isRemote && $0.remoteAddress == address }
+            .filter {
+                $0.isRemote
+                    && $0.remoteAddress.map(RemoteAddress.canonicalKey) == key
+            }
     }
 
     private func addConnectRemoteMenuItem() {

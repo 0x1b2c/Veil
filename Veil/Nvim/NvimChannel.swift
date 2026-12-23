@@ -9,6 +9,14 @@ actor NvimChannel {
     private var eventContinuation: AsyncStream<[NvimEvent]>.Continuation?
     private var rpcTask: Task<Void, Never>?
     private(set) var isRemote = false
+    /// Clipboard RPC stays disabled until remote setup completes and injects
+    /// Veil's `g:clipboard` provider, so an uninitialized TCP peer cannot read
+    /// or write the local pasteboard during handshake.
+    private var clipboardEnabled = false
+
+    func enableClipboard() {
+        clipboardEnabled = true
+    }
 
     /// Events are delivered in batches (one array per redraw notification)
     /// to reduce actor isolation boundary crossings. A single redraw with
@@ -165,6 +173,13 @@ actor NvimChannel {
     ) async {
         switch method {
         case "VeilAppClipboardSet":
+            guard clipboardEnabled else {
+                await rpc.respond(
+                    msgid: msgid,
+                    error: .string("VeilAppClipboardSet: clipboard RPC not enabled"),
+                    result: .nil)
+                return
+            }
             guard let args = params.arrayValue, args.count >= 2,
                 let lines = args[0].arrayValue?.compactMap({ $0.stringValue }),
                 args[1].stringValue != nil
@@ -180,6 +195,13 @@ actor NvimChannel {
             await rpc.respond(msgid: msgid, result: .bool(true))
 
         case "VeilAppClipboardGet":
+            guard clipboardEnabled else {
+                await rpc.respond(
+                    msgid: msgid,
+                    error: .string("VeilAppClipboardGet: clipboard RPC not enabled"),
+                    result: .nil)
+                return
+            }
             let text = readPasteboard()
             let lines: [MessagePackValue] = text.split(
                 separator: "\n", omittingEmptySubsequences: false
@@ -213,6 +235,7 @@ actor NvimChannel {
     var nvimPath: String { process?.resolvedNvimPath ?? "" }
 
     func stop() {
+        clipboardEnabled = false
         rpcTask?.cancel()
         transport?.close()
         process?.stop()
