@@ -55,14 +55,25 @@ local function fake_pane(domain)
   }
 end
 
--- Raises the user var in a pane of `domain`, by default a mux client domain.
-local function broadcast(fake, name, value, domain, config)
-  local pane = fake_pane(domain or '2b')
-  local window = config and {
+-- WezTerm passes `window` as an mlua userdata, not a plain Lua table.
+local function fake_window(config)
+  if not config then
+    return {}
+  end
+  local proxy = newproxy(true)
+  getmetatable(proxy).__index = {
     effective_config = function()
       return config
     end,
-  } or {}
+  }
+  assert(type(proxy) == 'userdata', 'expected userdata window proxy')
+  return proxy
+end
+
+-- Raises the user var in a pane of `domain`, by default a mux client domain.
+local function broadcast(fake, name, value, domain, config)
+  local pane = fake_pane(domain or '2b')
+  local window = fake_window(config)
   for _, registration in ipairs(fake.handlers) do
     if registration.event == 'user-var-changed' then
       registration.handler(window, pane, name, value)

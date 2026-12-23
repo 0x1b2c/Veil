@@ -159,7 +159,9 @@ function M.is_from_mux_pane(window, pane)
     return false
   end
 
-  if type(window) == 'table' and type(window.effective_config) == 'function' then
+  -- In real wezterm `window` is an mlua userdata (not a Lua table), so call
+  -- `effective_config()` inside pcall rather than gating on `type(window)`.
+  if window ~= nil then
     local ok, cfg = pcall(function()
       return window:effective_config()
     end)
