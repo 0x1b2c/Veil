@@ -203,7 +203,7 @@ Clipboard integrates seamlessly with your local Mac. Yank/paste with `+` and `*`
 
 ### Display forwarding
 
-Edit files on a remote Mac in a native Veil window on the Mac in front of you, without syncing files or setting up SSH tunnels by hand. When you run `veil foo.txt` in a remote WezTerm mux shell, `nvim` stays on the remote Mac where `foo.txt` lives (keeping your files, tools, and remote environment there), while the Veil window opens natively on the Mac you are typing on. Like `ssh -X`, it is transparent: the same `veil` command works whether you typed locally or from another Mac.
+Edit files on a remote Mac in a native Veil window on the Mac in front of you, without syncing files or setting up SSH tunnels by hand. When you run `veil foo.txt` in a remote WezTerm mux shell, `nvim` stays on the remote Mac where `foo.txt` lives (keeping your files, tools, and remote environment there), while the Veil window opens natively on the Mac you are typing on. You do not need a separate command or flag: the same `veil` command always opens the window on whichever Mac you are typing on, like magic.
 
 See [DISPLAY-FORWARDING.md](DISPLAY-FORWARDING.md) for setup, CLI options, how it works, and security details.
 
