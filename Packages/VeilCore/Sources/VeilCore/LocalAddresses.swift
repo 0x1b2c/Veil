@@ -39,7 +39,10 @@ public enum LocalAddresses {
         var addresses = Set<String>()
         var candidate: UnsafeMutablePointer<ifaddrs>? = list
         while let interface = candidate {
-            if let address = interface.pointee.ifa_addr, let text = numeric(address) {
+            let flags = Int32(bitPattern: interface.pointee.ifa_flags)
+            if (flags & IFF_UP) != 0,
+                let address = interface.pointee.ifa_addr, let text = numeric(address)
+            {
                 addresses.insert(text)
             }
             candidate = interface.pointee.ifa_next

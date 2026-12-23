@@ -42,15 +42,24 @@ enum DisplayForwarding {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let root = resolveWorkspaceRoot(home: home)
         let name = WorkspaceRoot.name(of: root, home: home)
-        guard let host = listenHost(),
-            let server = prepareServer(root: root, name: name, host: host)
+        let currentHost: String?
+        switch resolveListenHost() {
+        case .host(let resolved):
+            currentHost = resolved
+        case .unavailable:
+            currentHost = nil
+        case .invalidConfig(let reason):
+            fputs("veil: \(reason)\n", stderr)
+            return false
+        }
+        guard let prepared = prepareServer(root: root, name: name, currentHost: currentHost)
         else { return false }
 
-        guard applyArguments(openExpression, on: server.address(currentHost: host)) else {
+        guard applyArguments(openExpression, on: prepared.addr) else {
             return false
         }
         let payload = WorkspaceUserVar.payload(
-            for: server, currentHost: host, workspace: name, viewer: viewer)
+            for: prepared.entry, currentHost: prepared.host, workspace: name, viewer: viewer)
         guard let sequence = WorkspaceUserVar.sequence(for: payload),
             let data = sequence.data(using: .utf8)
         else {
@@ -75,14 +84,21 @@ enum DisplayForwarding {
     static func printWorkspaces() -> Bool {
         let table = registryFile.load()
         // Listing needs a current host only for entries that never recorded
-        // theirs, so its absence is reported, not fatal.
-        let host = resolveListenHost()
-        if host == nil {
+        // theirs, so its absence or an unreadable config is reported, not fatal.
+        let host: String?
+        switch resolveListenHost() {
+        case .host(let resolved):
+            host = resolved
+        case .unavailable:
+            host = nil
             fputs(
                 "veil: no address to serve workspaces on right now (Tailscale is unavailable "
                     + "and workspace_host is not set), so workspaces registered without a "
                     + "host whose server is not running show as unknown; set workspace_host in "
                     + "\(configPath.path) to probe them\n", stderr)
+        case .invalidConfig(let reason):
+            host = nil
+            fputs("veil: \(reason)\n", stderr)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for (root, recorded) in table.sorted(by: { $0.key < $1.key }) {
@@ -117,26 +133,13 @@ enum DisplayForwarding {
         return home
     }
 
-    /// Address other machines reach this host by (see
-    /// `WorkspaceListenHost.resolve`). Reports on stderr when there is none.
-    private static func listenHost() -> String? {
-        let host = resolveListenHost()
-        if host == nil {
-            fputs(
-                "veil: no address to serve the workspace on: Tailscale is unavailable and "
-                    + "workspace_host is not set; set it in \(configPath.path)\n", stderr)
-        }
-        return host
-    }
-
     private static var configPath: URL {
         VeilConfigFile.path(
             environment: ProcessInfo.processInfo.environment,
             home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    /// `listenHost` without the report, for callers that can go on without one.
-    private static func resolveListenHost() -> String? {
+    private static func resolveListenHost() -> WorkspaceListenHost.Resolution {
         WorkspaceListenHost.resolve(
             configured: configuredWorkspaceHost(in: configPath),
             tailscaleStatus: {
@@ -146,27 +149,26 @@ enum DisplayForwarding {
             })
     }
 
-    /// A config file that cannot be read, or a `workspace_host` that names
-    /// no single address (see `WorkspaceListenHost.problem`), is reported
-    /// and treated as not setting it, as the app falls back to its
-    /// defaults then.
-    private static func configuredWorkspaceHost(in configPath: URL) -> String? {
+    /// Reads and validates `workspace_host` from `configPath`. An unreadable
+    /// config file or an invalid host fails closed rather than silently
+    /// falling back to Tailscale.
+    private static func configuredWorkspaceHost(in configPath: URL)
+        -> WorkspaceListenHost.ConfiguredHost
+    {
         do {
             guard let host = try VeilConfigFile.workspaceHost(inFileAt: configPath) else {
-                return nil
+                return .unset
             }
             if let problem = WorkspaceListenHost.problem(withConfiguredHost: host) {
-                fputs(
-                    "veil: ignoring workspace_host '\(host)' in \(configPath.path): \(problem)\n",
-                    stderr)
-                return nil
+                return .invalid(
+                    reason:
+                        "invalid workspace_host '\(host)' in \(configPath.path): \(problem)")
             }
-            return host
+            return .valid(host)
         } catch {
-            fputs(
-                "veil: ignoring workspace_host: cannot read \(configPath.path): "
-                    + "\(error.message)\n", stderr)
-            return nil
+            return .invalid(
+                reason:
+                    "cannot read \(configPath.path): \(error.message)")
         }
     }
 
@@ -175,12 +177,15 @@ enum DisplayForwarding {
     /// The server for `root`: the registered one when it answers, else a
     /// freshly spawned and registered one. nil, reported on stderr, when
     /// the registered one is busy or unreachable, or no new one could be
-    /// started. The registry stays locked throughout, so a concurrent run
-    /// for the same root waits, then finds this server instead of spawning
-    /// another.
+    /// started. Existing entries with a recorded host are inspected even when
+    /// `currentHost` is nil (e.g. Tailscale stopped), so a still-running LAN
+    /// server is reused and a departed Tailscale server is reported as
+    /// unreachable instead of complaining about a missing listen host.
+    /// The registry stays locked throughout, so a concurrent run for the same
+    /// root waits, then finds this server instead of spawning another.
     private static func prepareServer(
-        root: String, name: String, host: String
-    ) -> WorkspaceRegistry.Entry? {
+        root: String, name: String, currentHost: String?
+    ) -> (entry: WorkspaceRegistry.Entry, host: String, addr: String)? {
         let lock = lockRegistry()
         defer { lock?.unlock() }
         var table = registryFile.load()
@@ -193,23 +198,31 @@ enum DisplayForwarding {
                 table[root] = entry
                 saveRegistry(table)
             }
-            let addr = entry.address(currentHost: host)
-            let state = serverState(of: entry, addr: addr)
-            switch WorkspaceRegistry.decision(for: state) {
-            case .reuse:
-                return entry
-            case .leaveAlone:
-                let refusal = WorkspaceRegistry.refusal(
-                    for: state, workspace: name, entry: entry, addr: addr)
-                fputs("veil: \(refusal ?? "workspace '\(name)' was left untouched")\n", stderr)
-                return nil
-            case .forgetAndSpawn, .spawn:
-                // Gone, or its pid now runs something else: forget the entry
-                // without signaling anything, and on disk at once, so a spawn
-                // that fails below does not leave the stale entry behind.
-                table[root] = nil
-                saveRegistry(table)
+            if let serverHost = entry.host ?? currentHost {
+                let addr = "\(serverHost):\(entry.port)"
+                let state = serverState(of: entry, addr: addr)
+                switch WorkspaceRegistry.decision(for: state) {
+                case .reuse:
+                    return (entry, serverHost, addr)
+                case .leaveAlone:
+                    let refusal = WorkspaceRegistry.refusal(
+                        for: state, workspace: name, entry: entry, addr: addr)
+                    fputs("veil: \(refusal ?? "workspace '\(name)' was left untouched")\n", stderr)
+                    return nil
+                case .forgetAndSpawn, .spawn:
+                    // Gone, or its pid now runs something else: forget the entry
+                    // without signaling anything, and on disk at once, so a spawn
+                    // that fails below does not leave the stale entry behind.
+                    table[root] = nil
+                    saveRegistry(table)
+                }
             }
+        }
+        guard let host = currentHost else {
+            fputs(
+                "veil: no address to serve the workspace on: Tailscale is unavailable and "
+                    + "workspace_host is not set; set it in \(configPath.path)\n", stderr)
+            return nil
         }
         guard let picked = pickPort(host: host, table: table) else {
             fputs("veil: no free workspace port in \(portRange)\n", stderr)
@@ -222,7 +235,7 @@ enum DisplayForwarding {
         table[root] = server
         saveRegistry(table)
         spawned.interruptGuard.disarm()
-        return server
+        return (server, host, "\(host):\(picked)")
     }
 
     /// `entry` with the host its server listens on filled in from the

@@ -36,7 +36,7 @@
 # update_check = true
 
 # Address the headless nvim of a remote workspace listens on, which the
-# viewing machine connects to (see "Remote Neovim" in the README). Read
+# viewing machine connects to (see "Display forwarding" in the README). Read
 # by the veil CLI on the machine running the workspace.
 # When unset, the workspace listens on this machine's Tailscale IPv4
 # address; without a running Tailscale, veil refuses to start a workspace
@@ -44,8 +44,10 @@
 # nvim accepts commands on this address without authentication, so a LAN
 # address exposes the workspace to every machine on that network: how far
 # it is exposed is your decision.
-# Set one IPv4 address or name, without a port. A wildcard (0.0.0.0) or an
-# IPv6 address is reported and ignored.
+# Set one IPv4 address or name, without a port. An invalid value (such as
+# a wildcard, IPv6 address, path, or host with a port) or an unreadable
+# veil.toml causes veil to report the error and exit rather than fall back
+# to Tailscale.
 # workspace_host = ""
 
 

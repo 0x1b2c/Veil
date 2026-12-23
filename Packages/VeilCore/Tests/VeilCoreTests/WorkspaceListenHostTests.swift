@@ -41,7 +41,9 @@ struct WorkspaceListenHostTests {
     @Test func ipv4AddressIsPickedWhereverItIsListed() {
         let host = WorkspaceListenHost.resolve(
             configured: nil,
-            tailscaleStatus: { tailscaleStatus(ips: ["fd7a:115c:a1e0:ab12::1", "100.101.102.103"]) })
+            tailscaleStatus: {
+                tailscaleStatus(ips: ["fd7a:115c:a1e0:ab12::1", "100.101.102.103"])
+            })
         #expect(host == "100.101.102.103")
     }
 
@@ -67,6 +69,18 @@ struct WorkspaceListenHostTests {
         #expect(host == nil)
     }
 
+    @Test func invalidConfigFailsClosedWithoutProbingTailscale() {
+        var probedTailscale = false
+        let resolution = WorkspaceListenHost.resolve(
+            configured: .invalid(reason: "bad syntax"),
+            tailscaleStatus: {
+                probedTailscale = true
+                return tailscaleStatus()
+            })
+        #expect(resolution == .invalidConfig(reason: "bad syntax"))
+        #expect(!probedTailscale)
+    }
+
     @Test func unusableTailscaleStatusLeavesNoAddress() {
         for status in [Data("not json".utf8), Data(#"{"Self":{"TailscaleIPs":[]}}"#.utf8)] {
             let host = WorkspaceListenHost.resolve(configured: nil, tailscaleStatus: { status })
@@ -76,7 +90,7 @@ struct WorkspaceListenHostTests {
 }
 
 struct WorkspaceConfiguredHostTests {
-    @Test(arguments: ["0.0.0.0", "::", "[::]", "*"])
+    @Test(arguments: ["0.0.0.0", "0", "0.0", "0.0.0", "0x0", "::", "[::]", "*"])
     func aWildcardIsRefused(host: String) throws {
         // It would bind every interface and leave the viewer nothing to
         // connect to.
@@ -84,7 +98,7 @@ struct WorkspaceConfiguredHostTests {
         #expect(problem.contains("every interface"))
     }
 
-    @Test(arguments: ["fd7a:115c:a1e0::4", "[fd7a:115c:a1e0::4]", "::1"])
+    @Test(arguments: ["fd7a:115c:a1e0::4", "[fd7a:115c:a1e0::4]", "::1", "fe80::1%en0"])
     func anIPv6AddressIsRefused(host: String) throws {
         let problem = try #require(WorkspaceListenHost.problem(withConfiguredHost: host))
         #expect(problem.contains("IPv6"))
@@ -93,6 +107,23 @@ struct WorkspaceConfiguredHostTests {
     @Test func aHostWithAPortIsRefused() throws {
         let problem = try #require(WorkspaceListenHost.problem(withConfiguredHost: "a2.local:6700"))
         #expect(problem.contains("port"))
+    }
+
+    @Test(arguments: ["/tmp/nvim.sock", "a/b"])
+    func aPathIsRefused(host: String) throws {
+        let problem = try #require(WorkspaceListenHost.problem(withConfiguredHost: host))
+        #expect(problem.contains("path"))
+    }
+
+    @Test(arguments: [" 127.0.0.1", "127.0.0.1 ", "a b", "   "])
+    func whitespaceIsRefused(host: String) throws {
+        let problem = try #require(WorkspaceListenHost.problem(withConfiguredHost: host))
+        #expect(problem.contains("whitespace"))
+    }
+
+    @Test(arguments: ["[127.0.0.1]", "a2.local#frag", "user@a2.local", ".a2.local", "a2..local"])
+    func bracketsAndDelimitersAreRefused(host: String) {
+        #expect(WorkspaceListenHost.problem(withConfiguredHost: host) != nil)
     }
 
     @Test(arguments: ["100.101.102.103", "192.168.1.20", "a2.local", "localhost", "127.0.0.1"])
