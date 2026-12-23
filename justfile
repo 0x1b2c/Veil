@@ -121,8 +121,12 @@ install-polite: build
     rsync -a --delete "$work/Veil.app/" "{{ install_dir }}/Veil.app/"
     echo "Installed polite variant to {{ install_dir }}/Veil.app"
 
+# Packaging strips local symbols from both universal binaries before
+# signing (stripping invalidates signatures). Local `build` and `install`
+# stay unstripped so profiling and crash reports retain symbol names.
 # Universal build packaged as Veil-default-editor.zip (claims file associations).
 zip: build-universal
+    strip "{{ app }}/Contents/MacOS/Veil" "{{ app }}/Contents/bin/veil"
     Tools/sign-adhoc.sh "{{ app }}"
     ditto -c -k --keepParent --norsrc --noextattr --noacl "{{ app }}" Veil-default-editor.zip
     @echo "Packaged: Veil-default-editor.zip"
@@ -135,6 +139,7 @@ zip-polite: build-universal
     trap 'rm -rf "$work"' EXIT
     ditto "{{ app }}" "$work/Veil.app"
     Tools/make-bundle-polite.sh "$work/Veil.app"
+    strip "$work/Veil.app/Contents/MacOS/Veil" "$work/Veil.app/Contents/bin/veil"
     Tools/sign-adhoc.sh "$work/Veil.app"
     ditto -c -k --keepParent --norsrc --noextattr --noacl "$work/Veil.app" Veil.zip
     echo "Packaged: Veil.zip"
