@@ -134,13 +134,11 @@ nonisolated final class RowRenderer: @unchecked Sendable {
                 let x = CGFloat(glyphCol) * cellSize.width
                 let cached = glyphCache.get(
                     text: glyph.text, attrs: attrs, defaultFg: defaultFg,
-                    defaultBg: defaultBg, cellCount: glyph.cellCount)
-                // Multi-cell glyphs use their natural advance; single-cell
-                // glyphs fill the allocated cell width as before.
-                let drawWidth =
-                    glyph.cellCount >= 2
-                    ? cached.drawWidth
-                    : cellSize.width * CGFloat(glyph.cellCount)
+                    defaultBg: defaultBg, cellCount: glyph.cellCount,
+                    fitToCellWidth: glyph.cellCount >= 2)
+                // Shaped multi-cell runs fit their allocated cell widths so
+                // ligatures align with neighboring cells.
+                let drawWidth = cellSize.width * CGFloat(glyph.cellCount)
                 let cellRect = CGRect(
                     x: x, y: 0, width: drawWidth, height: cellSize.height)
                 ctx.draw(cached.image, in: cellRect)

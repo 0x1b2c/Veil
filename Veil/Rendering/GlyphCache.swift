@@ -33,18 +33,22 @@ nonisolated final class GlyphCache: @unchecked Sendable {
         var foreground: Int
         var background: Int
         var cellCount: Int
+        var fitToCellWidth: Bool = false
     }
 
-    /// A rasterized glyph together with its natural draw width.
-    /// `drawWidth` is the width (in points) the bitmap was rendered at; for
-    /// single-cell glyphs this equals `cellSize.width`, but for multi-cell
-    /// glyphs it is the typographic advance rather than `cellSize * cellCount`.
+    /// A rasterized glyph together with its draw width in points.
+    /// For single-cell glyphs and multi-cell runs rendered with
+    /// `fitToCellWidth`, this equals `cellSize.width * CGFloat(cellCount)`.
+    /// For other multi-cell glyphs (such as double-width CJK), it is the
+    /// typographic advance.
     struct Glyph {
         var image: CGImage
         var drawWidth: CGFloat
     }
 
-    var scale: CGFloat = 2.0
+    var scale: CGFloat = 2.0 {
+        didSet { if scale != oldValue { invalidate() } }
+    }
     private var cache: [Key: Glyph] = [:]
     private(set) var font: NSFont
     private var cellSize: CGSize
@@ -56,7 +60,8 @@ nonisolated final class GlyphCache: @unchecked Sendable {
     }
 
     func get(
-        text: String, attrs: CellAttributes, defaultFg: Int, defaultBg: Int, cellCount: Int = 1
+        text: String, attrs: CellAttributes, defaultFg: Int, defaultBg: Int,
+        cellCount: Int = 1, fitToCellWidth: Bool = false
     ) -> Glyph {
         let fg = attrs.effectiveForeground(defaultFg: defaultFg, defaultBg: defaultBg)
         let bg = attrs.effectiveBackground(defaultFg: defaultFg, defaultBg: defaultBg)
@@ -68,11 +73,13 @@ nonisolated final class GlyphCache: @unchecked Sendable {
             italic: attrs.italic,
             foreground: fg,
             background: bg,
-            cellCount: cellCount
+            cellCount: cellCount,
+            fitToCellWidth: fitToCellWidth
         )
         if let cached = cache[key] { return cached }
         let glyph = render(
-            text: text, bold: attrs.bold, italic: attrs.italic, fg: fg, bg: bg, cellCount: cellCount
+            text: text, bold: attrs.bold, italic: attrs.italic, fg: fg, bg: bg,
+            cellCount: cellCount, fitToCellWidth: fitToCellWidth
         )
         cache[key] = glyph
         return glyph
@@ -91,7 +98,8 @@ nonisolated final class GlyphCache: @unchecked Sendable {
     // MARK: - Private
 
     private func render(
-        text: String, bold: Bool, italic: Bool, fg: Int, bg: Int, cellCount: Int = 1
+        text: String, bold: Bool, italic: Bool, fg: Int, bg: Int,
+        cellCount: Int = 1, fitToCellWidth: Bool = false
     ) -> Glyph {
         let drawFont = FontFallback.resolveFont(
             fontVariant(font, bold: bold, italic: italic), for: text)
@@ -104,17 +112,26 @@ nonisolated final class GlyphCache: @unchecked Sendable {
         let attrString = NSAttributedString(string: text, attributes: attributes)
         let line = CTLineCreateWithAttributedString(attrString)
 
-        // Multi-cell glyphs (CJK, wide ligatures) rasterize at their natural
-        // typographic advance so they keep their true aspect ratio instead of
-        // being stretched or compressed into `cellSize * cellCount`. Single-
-        // cell glyphs keep the old `cellSize.width` bitmap so single-width
-        // layout is unchanged.
+        // Multi-cell CJK glyphs rasterize at their natural typographic advance
+        // so they keep their true aspect ratio. Shaped multi-cell runs
+        // (ligatures and contextual alternates) pass `fitToCellWidth: true` so
+        // they scale horizontally to `cellSize.width * cellCount` without
+        // spilling into neighboring cells.
         let drawWidth: CGFloat
+        let horizontalScale: CGFloat
         if cellCount >= 2 {
             let advanceBounds = CTLineGetBoundsWithOptions(line, [])
-            drawWidth = advanceBounds.origin.x + advanceBounds.size.width
+            let naturalWidth = advanceBounds.origin.x + advanceBounds.size.width
+            if fitToCellWidth {
+                drawWidth = cellSize.width * CGFloat(cellCount)
+                horizontalScale = naturalWidth > 0 ? drawWidth / naturalWidth : 1
+            } else {
+                drawWidth = naturalWidth
+                horizontalScale = 1
+            }
         } else {
             drawWidth = cellSize.width * CGFloat(cellCount)
+            horizontalScale = 1
         }
         let pixelWidth = Int(ceil(drawWidth * scale))
         let pixelHeight = Int(ceil(cellSize.height * scale))
@@ -135,6 +152,10 @@ nonisolated final class GlyphCache: @unchecked Sendable {
         let bgColor = NSColor(rgb: bg)
         ctx.setFillColor(bgColor.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: drawWidth, height: cellSize.height))
+
+        if horizontalScale != 1 {
+            ctx.scaleBy(x: horizontalScale, y: 1)
+        }
 
         // Position baseline (centered in the potentially taller cell)
         let descent = CTFontGetDescent(drawFont)

@@ -196,10 +196,11 @@ final class NvimView: NSView {
             // Fallback: old CoreText rendering
             let rows = grid.size.rows
             let cols = grid.size.cols
+            let screenScale = window?.backingScaleFactor ?? 2.0
 
             while rowLayers.count < rows {
                 let rowLayer = CALayer()
-                rowLayer.contentsScale = window?.backingScaleFactor ?? 2.0
+                rowLayer.contentsScale = screenScale
                 rowLayer.magnificationFilter = .nearest
                 layer?.addSublayer(rowLayer)
                 rowLayers.append(rowLayer)
@@ -208,10 +209,19 @@ final class NvimView: NSView {
                 rowLayers.removeLast().removeFromSuperlayer()
             }
 
-            let screenScale = window?.backingScaleFactor ?? 2.0
-            glyphCache.scale = screenScale
+            let scaleChanged = glyphCache.scale != screenScale
+            if scaleChanged {
+                glyphCache.scale = screenScale
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                for rowLayer in rowLayers {
+                    rowLayer.contentsScale = screenScale
+                }
+                CATransaction.commit()
+            }
 
-            for rowIdx in grid.dirtyRows {
+            let rowsToRender = scaleChanged ? IndexSet(0..<rows) : grid.dirtyRows
+            for rowIdx in rowsToRender {
                 guard rowIdx < rows else { continue }
                 let rowCells = grid.cells[rowIdx]
                 if let image = rowRenderer.render(
@@ -225,6 +235,7 @@ final class NvimView: NSView {
                     let y = originY(ofRow: rowIdx)
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
+                    rowLayer.contentsScale = screenScale
                     rowLayer.frame = CGRect(
                         x: 0, y: y,
                         width: cellSize.width * CGFloat(cols),

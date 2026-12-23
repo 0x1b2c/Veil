@@ -52,4 +52,32 @@ final class GlyphCacheTests: XCTestCase {
             glyph1.image === glyph2.image,
             "After invalidation, a new image should be rendered")
     }
+
+    func testScaleChangeInvalidatesCacheAndRerendersAtNewPixelDimensions() {
+        let attrs = CellAttributes()
+        cache.scale = 1.0
+        let glyph1x = cache.get(text: "E", attrs: attrs, defaultFg: defaultFg, defaultBg: defaultBg)
+        XCTAssertEqual(glyph1x.image.width, 8)
+        XCTAssertEqual(glyph1x.image.height, 16)
+
+        cache.scale = 2.0
+        let glyph2x = cache.get(text: "E", attrs: attrs, defaultFg: defaultFg, defaultBg: defaultBg)
+        XCTAssertFalse(glyph1x.image === glyph2x.image)
+        XCTAssertEqual(glyph2x.image.width, 16)
+        XCTAssertEqual(glyph2x.image.height, 32)
+    }
+
+    func testFitToCellWidthRendersMultiCellRunAtAllocatedWidth() {
+        let attrs = CellAttributes()
+        let fitted = cache.get(
+            text: "->", attrs: attrs, defaultFg: defaultFg, defaultBg: defaultBg,
+            cellCount: 2, fitToCellWidth: true)
+        XCTAssertEqual(fitted.drawWidth, 16)
+        XCTAssertEqual(fitted.image.width, Int(ceil(16 * cache.scale)))
+
+        let natural = cache.get(
+            text: "->", attrs: attrs, defaultFg: defaultFg, defaultBg: defaultBg,
+            cellCount: 2, fitToCellWidth: false)
+        XCTAssertFalse(fitted.image === natural.image)
+    }
 }
