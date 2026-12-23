@@ -23,7 +23,7 @@ Vim is a tool built for focused, efficient work. Animations consume attention. C
 - **Native macOS keyboard handling**: most key sequences reach Neovim untouched; app shortcuts and Neovim keymaps both configurable. See [KEYBOARD.md](KEYBOARD.md).
 - **Per-window profiles**: pick a different `NVIM_APPNAME` per window with `Cmd+Shift+N`.
 - **Remote Neovim**: connect to a remote Neovim over TCP, with local clipboard integration.
-- **Display forwarding**: edit files on a remote Mac in a native Veil window on the Mac you are typing on, by running `veil` in a remote shell. See [DISPLAY-FORWARDING.md](DISPLAY-FORWARDING.md).
+- **Display forwarding**: work from any Mac and edit files on your main Mac in a local native Veil window. See [DISPLAY-FORWARDING.md](DISPLAY-FORWARDING.md).
 - **CJK ready**: auto-fallback to matching CJK font variants with full IME support.
 
 <p align="center">
@@ -203,9 +203,9 @@ Clipboard integrates seamlessly with your local Mac. Yank/paste with `+` and `*`
 
 ### Display forwarding
 
-Edit files on a remote Mac in a native Veil window on the Mac in front of you, without syncing files or setting up SSH tunnels by hand. When you run `veil foo.txt` in a remote WezTerm mux shell, `nvim` stays on the remote Mac where `foo.txt` lives (keeping your files, tools, and remote environment there), while the Veil window opens natively on the Mac you are typing on. You do not need a separate command or flag: the same `veil` command always opens the window on whichever Mac you are typing on, like magic.
+If you use multiple Macs with your main development environment on one machine, display forwarding lets you sit at any of your Macs and edit files on that main machine in a local native Veil window. Run `veil foo.txt` as usual: `nvim` stays with your files and tools on the main Mac, while the window opens on whichever Mac you are typing on, like magic.
 
-See [DISPLAY-FORWARDING.md](DISPLAY-FORWARDING.md) for setup, CLI options, how it works, and security details.
+See [DISPLAY-FORWARDING.md](DISPLAY-FORWARDING.md) for setup, usage, how it works, and security details.
 
 ### Commands
 
