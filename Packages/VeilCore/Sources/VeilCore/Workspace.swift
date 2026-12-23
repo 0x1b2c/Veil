@@ -343,6 +343,33 @@ public enum WorkspaceRegistry {
         return currentHost.map { "(\($0))" } ?? "-"
     }
 
+    /// Removes entries confirmed `dead` when `latest` still holds the exact
+    /// entry that was inspected, so a server freshly spawned for the same
+    /// root while listing ran is never dropped. Non-dead entries (`alive`,
+    /// `busy`, `unreachable`, `unknown`) are left untouched.
+    public static func pruningDeadEntries(
+        from latest: Table, deadEntries: [String: Entry]
+    ) -> (table: Table, removedRoots: [String]) {
+        var updated = latest
+        var removed: [String] = []
+        for root in deadEntries.keys.sorted() {
+            if let dead = deadEntries[root], updated[root] == dead {
+                updated[root] = nil
+                removed.append(root)
+            }
+        }
+        return (updated, removed)
+    }
+
+    /// One-line summary naming the dead workspaces removed during listing,
+    /// or nil when none were removed.
+    public static func prunedSummary(forRemovedRoots roots: [String], home: String) -> String? {
+        guard !roots.isEmpty else { return nil }
+        let names = roots.map { WorkspaceRoot.name(of: $0, home: home) }
+        let noun = names.count == 1 ? "workspace" : "workspaces"
+        return "removed dead \(noun): " + names.joined(separator: ", ")
+    }
+
     /// Whether `commandLine` is an nvim listening on exactly `addr`. argv[0]
     /// shows as a full path (`/opt/homebrew/bin/nvim`) even though the
     /// server is spawned as bare `nvim`, so only its last component counts.

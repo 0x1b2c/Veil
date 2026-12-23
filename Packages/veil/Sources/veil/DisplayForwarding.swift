@@ -101,16 +101,42 @@ enum DisplayForwarding {
             fputs("veil: \(reason)\n", stderr)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var deadEntries: [String: WorkspaceRegistry.Entry] = [:]
         for (root, recorded) in table.sorted(by: { $0.key < $1.key }) {
             let entry = withListenHost(recorded)
             let status = WorkspaceRegistry.listedStatus(of: entry, currentHost: host) {
                 serverState(of: entry, addr: $0)
+            }
+            if status == WorkspaceRegistry.ServerState.dead.rawValue {
+                deadEntries[root] = recorded
+                continue
             }
             let name = WorkspaceRoot.name(of: root, home: home)
             let listedHost = WorkspaceRegistry.listedHost(of: entry, currentHost: host)
             print(
                 status.padded(to: 12) + name.padded(to: 24) + listedHost.padded(to: 18)
                     + "\(entry.port)".padded(to: 6) + root)
+        }
+        if !deadEntries.isEmpty {
+            let lock = lockRegistry()
+            defer { lock?.unlock() }
+            let latest = registryFile.load()
+            let (pruned, removedRoots) = WorkspaceRegistry.pruningDeadEntries(
+                from: latest, deadEntries: deadEntries)
+            if !removedRoots.isEmpty {
+                do {
+                    try registryFile.save(pruned)
+                    if let summary = WorkspaceRegistry.prunedSummary(
+                        forRemovedRoots: removedRoots, home: home)
+                    {
+                        fputs("veil: \(summary)\n", stderr)
+                    }
+                } catch {
+                    fputs(
+                        "veil: failed to write workspace registry: "
+                            + "\(error.localizedDescription)\n", stderr)
+                }
+            }
         }
         return true
     }

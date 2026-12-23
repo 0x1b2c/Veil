@@ -476,4 +476,44 @@ struct WorkspaceListedStatusTests {
         #expect(label == "unknown")
         #expect(!probed)
     }
+
+    @Test func pruningRemovesOnlyMatchingDeadEntriesAndKeepsFreshSpawns() {
+        let deadAlpha = WorkspaceRegistry.Entry(host: "100.1.2.3", port: 6700, pid: 100)
+        let deadBetaOld = WorkspaceRegistry.Entry(host: "100.1.2.3", port: 6701, pid: 200)
+        let aliveBetaNew = WorkspaceRegistry.Entry(host: "100.1.2.3", port: 6705, pid: 205)
+        let busyGamma = WorkspaceRegistry.Entry(host: "100.1.2.3", port: 6702, pid: 300)
+        let unknownDelta = WorkspaceRegistry.Entry(port: 6703, pid: 400)
+        let latest: WorkspaceRegistry.Table = [
+            "/Users/someone/alpha": deadAlpha,
+            "/Users/someone/beta": aliveBetaNew,
+            "/Users/someone/gamma": busyGamma,
+            "/Users/someone/delta": unknownDelta,
+        ]
+
+        let result = WorkspaceRegistry.pruningDeadEntries(
+            from: latest,
+            deadEntries: [
+                "/Users/someone/alpha": deadAlpha,
+                "/Users/someone/beta": deadBetaOld,
+            ])
+
+        #expect(result.removedRoots == ["/Users/someone/alpha"])
+        #expect(result.table["/Users/someone/alpha"] == nil)
+        #expect(result.table["/Users/someone/beta"] == aliveBetaNew)
+        #expect(result.table["/Users/someone/gamma"] == busyGamma)
+        #expect(result.table["/Users/someone/delta"] == unknownDelta)
+    }
+
+    @Test func prunedSummaryNamesRemovedWorkspaces() {
+        let home = "/Users/someone"
+        #expect(WorkspaceRegistry.prunedSummary(forRemovedRoots: [], home: home) == nil)
+        #expect(
+            WorkspaceRegistry.prunedSummary(
+                forRemovedRoots: ["/Users/someone/devel/Veil"], home: home)
+                == "removed dead workspace: Veil")
+        #expect(
+            WorkspaceRegistry.prunedSummary(
+                forRemovedRoots: ["/Users/someone", "/Users/someone/devel/Veil"], home: home)
+                == "removed dead workspaces: ~, Veil")
+    }
 }
