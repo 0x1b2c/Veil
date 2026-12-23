@@ -46,7 +46,7 @@ public enum WorkspaceServerStartup {
     /// The server runs in its own process group, so the signal that ends
     /// `veil` never reaches it; and it is registered only once it answers.
     /// An interrupted wait would otherwise leave a server that no registry
-    /// entry tracks and the next run spawns a second one beside. Like a
+    /// entry tracks and the next run spawns a second one beside it. Like a
     /// server that never becomes ready, it has none of the user's files yet.
     /// Disarm the guard once the server is registered.
     public final class InterruptGuard: @unchecked Sendable {

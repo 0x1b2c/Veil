@@ -382,7 +382,7 @@ enum DisplayForwarding {
     }
 
     /// Failure to persist is not fatal: the server is already running and
-    /// reachable, the entry is merely forgotten.
+    /// reachable; the entry is merely forgotten.
     private static func saveRegistry(_ table: WorkspaceRegistry.Table) {
         do {
             try registryFile.save(table)

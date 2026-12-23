@@ -216,7 +216,7 @@ public enum WorkspaceRegistry {
         }
 
         /// The probe of a server this machine runs at `addr`. An address
-        /// no interface of this machine carries any more cannot be reached
+        /// no interface of this machine carries anymore cannot be reached
         /// (see `LocalAddresses`), so it fails without `rpcProbe`, which
         /// could only hang there and so read as busy.
         /// - Parameters:

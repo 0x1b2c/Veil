@@ -24,7 +24,7 @@ Required: version number (e.g., `/release 0.5`).
    - English, concise, describes what changed from the user's perspective
    - Features first, then fixes (prefix fixes with "Fix")
 5. Show the release notes to the user and **wait for confirmation** before proceeding
-6. Write the confirmed bullet list to a temp file and call `just release` to atomically bump `MARKETING_VERSION`, commit, and create the annotated tag in one step. The tag message is **only** the bullet list — no title line, because the CI release job sets the GitHub Release title to `Veil v<version>` automatically:
+6. Write the confirmed bullet list to a temp file and call `just release` to atomically bump `MARKETING_VERSION`, commit, and create the annotated tag in one step. The tag message is **only** the bullet list, with no title line, because the CI release job sets the GitHub Release title to `Veil v<version>` automatically:
    ```
    notes_file=$(mktemp -t veil-release-notes)
    cat > "$notes_file" <<'NOTES'
