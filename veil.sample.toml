@@ -36,7 +36,8 @@
 # update_check = true
 
 # Address the headless nvim of a remote workspace listens on, which the
-# viewing machine connects to (see "Display forwarding" in the README). Read
+# viewing machine connects to (see
+# https://github.com/0x1b2c/Veil/blob/master/DISPLAY-FORWARDING.md). Read
 # by the veil CLI on the machine running the workspace.
 # When unset, the workspace listens on this machine's Tailscale IPv4
 # address; without a running Tailscale, veil refuses to start a workspace
